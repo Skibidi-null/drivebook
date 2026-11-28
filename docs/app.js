@@ -1,0 +1,1031 @@
+'use strict';
+/* DriveBook: simple earnings and costs tracker for ride-hailing drivers.
+   All data lives on the phone (localStorage, mirrored to the Android app). */
+var VERSION = '1.0';
+var KEY = 'drivebook.v1';
+var NATIVE = window.DBNative || null;
+
+/* ---------- icons (line style) ---------- */
+var IC = {
+  home: '<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  wallet: '<path d="M20 7H5a2 2 0 0 1 0-4h13v4"/><path d="M3 5v14a2 2 0 0 0 2 2h15V7"/><circle cx="16" cy="14" r="1.3"/>',
+  fuel: '<path d="M4 21V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16"/><path d="M3 21h13M7 8h5"/><path d="M15 10h2a2 2 0 0 1 2 2v5a1.5 1.5 0 0 0 3 0V9l-3-3"/>',
+  car: '<path d="M5 17h14v-5l-2-5H7l-2 5z"/><path d="M5 12h14"/><circle cx="7.5" cy="17" r="1.8"/><circle cx="16.5" cy="17" r="1.8"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-6 7-6s7 2.5 7 6"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M22 20c0-3-2-5-5-5.7"/>',
+  shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',
+  wrench: '<path d="M14.7 6.3a4 4 0 0 0 5 5L22 14l-8 8-2.3-2.3a4 4 0 0 0-5-5L2 10l8-8z" transform="scale(.9) translate(1.3 1.3)"/>',
+  drop: '<path d="M12 3s7 7.5 7 12a7 7 0 0 1-14 0c0-4.5 7-12 7-12z"/>',
+  parking: '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M9 17V7h4a3 3 0 0 1 0 6H9"/>',
+  phone: '<rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/>',
+  ticket: '<path d="M3 8a2 2 0 0 0 0 4v0a2 2 0 0 1 0 4v2h18v-2a2 2 0 0 1 0-4 2 2 0 0 1 0-4V6H3z"/><path d="M13 6v12" stroke-dasharray="2 2"/>',
+  box: '<path d="M21 8l-9-5-9 5 9 5z"/><path d="M3 8v8l9 5 9-5V8M12 13v8"/>',
+  bed: '<path d="M3 18V6M3 13h18v5M21 13v-2a3 3 0 0 0-3-3h-7v5"/><circle cx="7" cy="10" r="2"/>',
+  food: '<path d="M7 3v8a2 2 0 0 0 2 2v8M5 3v5M9 3v5"/><path d="M17 21V3c-2 0-3.5 2.5-3.5 6s1.5 4 3.5 4"/>',
+  bolt: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
+  send: '<path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/>',
+  bag: '<path d="M6 7h12l1 14H5z"/><path d="M9 7a3 3 0 0 1 6 0"/>',
+  dots: '<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>',
+  play: '<path d="M7 4l13 8-13 8z"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M5 7l1 13h12l1-13M9 7V4h6v3"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  left: '<path d="M15 5l-7 7 7 7"/>',
+  right: '<path d="M9 5l7 7-7 7"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  road: '<path d="M5 21L9 3M19 21L15 3M12 5v2M12 11v2M12 17v2"/>',
+  repeat: '<path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 0 1-4 4H4"/>',
+  coins: '<circle cx="9" cy="9" r="6"/><path d="M15.5 9.3A6 6 0 1 1 9.3 15.5"/>',
+  calc: '<rect x="4" y="2" width="16" height="20" rx="3"/><path d="M8 6h8M8 11h.01M12 11h.01M16 11h.01M8 15h.01M12 15h.01M16 15h.01M8 19h.01M12 19h.01M16 19h.01"/>',
+  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a2 2 0 0 0 3.4 0"/>',
+  download: '<path d="M12 3v12M7 10l5 5 5-5M4 21h16"/>',
+  upload: '<path d="M12 15V3M7 8l5-5 5 5M4 21h16"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>'
+};
+function icon(n, cls) { return '<svg class="i ' + (cls || '') + '" viewBox="0 0 24 24">' + (IC[n] || '') + '</svg>'; }
+
+/* ---------- categories ---------- */
+var CATS = {
+  fuel: { n: 'Fuel', w: 1, i: 'fuel' },
+  carrent: { n: 'Car rent', w: 1, i: 'car' },
+  partner: { n: 'Partner fee', w: 1, i: 'users' },
+  insurance: { n: 'Insurance', w: 1, i: 'shield' },
+  service: { n: 'Repairs and service', w: 1, i: 'wrench' },
+  wash: { n: 'Car wash', w: 1, i: 'drop' },
+  parking: { n: 'Parking and tolls', w: 1, i: 'parking' },
+  phone: { n: 'Phone and internet', w: 1, i: 'phone' },
+  fines: { n: 'Fines', w: 1, i: 'ticket' },
+  workother: { n: 'Other work cost', w: 1, i: 'box' },
+  rent: { n: 'Room / flat rent', w: 0, i: 'bed' },
+  food: { n: 'Food', w: 0, i: 'food' },
+  bills: { n: 'Bills', w: 0, i: 'bolt' },
+  home: { n: 'Money sent home', w: 0, i: 'send' },
+  personal: { n: 'Personal', w: 0, i: 'bag' },
+  other: { n: 'Other', w: 0, i: 'dots' }
+};
+var PLATFORMS = ['Uber', 'Bolt', 'FreeNow', 'Other'];
+var WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+var WDL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+var MONL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/* ---------- small helpers ---------- */
+function pad(n) { return (n < 10 ? '0' : '') + n; }
+function ds(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+function pd(s) { var p = s.split('-'); return new Date(+p[0], +p[1] - 1, +p[2]); }
+function addD(s, n) { var d = pd(s); d.setDate(d.getDate() + n); return ds(d); }
+function today() { return ds(new Date()); }
+function weekStart(s) { var d = pd(s); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return ds(d); }
+function monthStart(s) { return s.slice(0, 8) + '01'; }
+function monthEnd(s) { var d = pd(s); return ds(new Date(d.getFullYear(), d.getMonth() + 1, 0)); }
+function dayDiff(a, b) { return Math.round((pd(b) - pd(a)) / 864e5); }
+function num(v) { if (v === null || v === undefined) return 0; var x = parseFloat(String(v).replace(',', '.').replace(/\s/g, '')); return isFinite(x) ? x : 0; }
+function esc(s) { return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+function fmtN(v, d) {
+  if (d === undefined) d = 2;
+  var neg = v < 0; v = Math.abs(v);
+  var s = v.toFixed(d), p = s.split('.');
+  p[0] = p[0].replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  return (neg ? '-' : '') + p.join(',');
+}
+function money(v, d) {
+  var c = S.settings.cur;
+  if (d === undefined) d = Math.abs(v) >= 10000 ? 0 : 2;
+  var n = fmtN(v, d);
+  if (c === '€' || c === '£' || c === '$') return (n.charAt(0) === '-' ? '-' + c + n.slice(1) : c + n);
+  return n + ' ' + c;
+}
+function money0(v) { return money(v, 0); }
+function fmtDate(s, long) {
+  var d = pd(s), t = today();
+  if (s === t) return 'Today';
+  if (s === addD(t, -1)) return 'Yesterday';
+  return (long ? WDL : WD)[d.getDay()] + ', ' + d.getDate() + ' ' + MON[d.getMonth()] + (d.getFullYear() !== new Date().getFullYear() ? ' ' + d.getFullYear() : '');
+}
+function hrs(h) { var m = Math.round(h * 60); return Math.floor(m / 60) + 'h ' + pad(m % 60) + 'm'; }
+function pct(a, b) { return b > 0 ? Math.max(0, Math.min(100, a / b * 100)) : 0; }
+
+/* ---------- data ---------- */
+var DEFAULTS = {
+  v: 1,
+  settings: {
+    cur: 'zł', earnMode: 'net', uberPct: 25, partnerPct: 0, taxPct: 0, workDays: [1, 2, 3, 4, 5, 6],
+    goalMonth: 0, avgDays: 14, theme: 'dark', remind: false, remindTime: '22:00', setup: false, lastBackup: ''
+  },
+  income: [], expenses: [], recurring: [], shift: null
+};
+var S;
+function clone(o) { return JSON.parse(JSON.stringify(o)); }
+function load() {
+  var raw = null;
+  try { raw = localStorage.getItem(KEY); } catch (e) { }
+  if (!raw && NATIVE && NATIVE.restore) { try { raw = NATIVE.restore(); } catch (e) { } }
+  var d = null;
+  try { d = raw ? JSON.parse(raw) : null; } catch (e) { d = null; }
+  S = merge(d);
+}
+function merge(d) {
+  var o = clone(DEFAULTS);
+  if (d && typeof d === 'object') {
+    for (var k in d) if (k !== 'settings') o[k] = d[k];
+    if (d.settings) for (var s in d.settings) o.settings[s] = d.settings[s];
+  }
+  ['income', 'expenses', 'recurring'].forEach(function (k) { if (!Array.isArray(o[k])) o[k] = []; });
+  return o;
+}
+function save() {
+  var j = JSON.stringify(S);
+  try { localStorage.setItem(KEY, j); } catch (e) { }
+  if (NATIVE && NATIVE.mirror) { try { NATIVE.mirror(j); } catch (e) { } }
+  pushWidget();
+}
+
+/* ---------- money maths ---------- */
+function isWork(cat) { return CATS[cat] ? CATS[cat].w === 1 : false; }
+function earnOf(x) { var e = num(x.amount); if (S.settings.earnMode === 'fares') e = e * (1 - num(S.settings.uberPct) / 100); return e; }
+function grossOf(x) { return earnOf(x) + num(x.tips) + num(x.bonus); }
+
+/* Regular costs that fall between dates a and b (inclusive). */
+function recurIn(a, b) {
+  var out = [];
+  S.recurring.forEach(function (r) {
+    if (r.paused) return;
+    var from = r.start && r.start > a ? r.start : a;
+    var to = r.end && r.end < b ? r.end : b;
+    for (var d = from; d <= to; d = addD(d, 1)) {
+      var dt = pd(d), hit = false;
+      if (r.every === 'day') hit = true;
+      else if (r.every === 'week') hit = dt.getDay() === +r.day;
+      else { var last = new Date(dt.getFullYear(), dt.getMonth() + 1, 0).getDate(); hit = dt.getDate() === Math.min(+r.day || 1, last); }
+      if (hit) out.push({ id: r.id, name: r.name, cat: r.cat, amount: num(r.amount), date: d, rec: true });
+    }
+  });
+  return out;
+}
+function recurPerWeek(work) {
+  var t = 0;
+  S.recurring.forEach(function (r) {
+    if (r.paused || isWork(r.cat) !== work) return;
+    var a = num(r.amount);
+    t += r.every === 'day' ? a * 7 : r.every === 'week' ? a : a * 12 / 52;
+  });
+  return t;
+}
+
+function sum(a, b) {
+  var st = S.settings;
+  var r = { a: a, b: b, gross: 0, earn: 0, fares: 0, tips: 0, bonus: 0, trips: 0, hours: 0, km: 0, days: 0,
+    workVar: 0, livingVar: 0, workFix: 0, livingFix: 0, cats: {}, fuel: 0, plat: {}, byDay: {} };
+  var seen = {};
+  S.income.forEach(function (x) {
+    if (x.date < a || x.date > b) return;
+    var g = grossOf(x);
+    r.gross += g; r.earn += earnOf(x); r.fares += num(x.amount); r.tips += num(x.tips); r.bonus += num(x.bonus);
+    r.trips += num(x.trips); r.hours += num(x.hours); r.km += num(x.km);
+    seen[x.date] = 1;
+    var p = x.platform || 'Uber'; r.plat[p] = (r.plat[p] || 0) + g;
+    var bd = r.byDay[x.date] || (r.byDay[x.date] = { gross: 0, cost: 0 }); bd.gross += g;
+  });
+  r.days = Object.keys(seen).length;
+  function addCost(e, fixed) {
+    var amt = num(e.amount), w = isWork(e.cat);
+    if (w) { if (fixed) r.workFix += amt; else r.workVar += amt; }
+    else { if (fixed) r.livingFix += amt; else r.livingVar += amt; }
+    r.cats[e.cat] = (r.cats[e.cat] || 0) + amt;
+    if (e.cat === 'fuel') r.fuel += amt;
+    if (w && !fixed) { var bd = r.byDay[e.date] || (r.byDay[e.date] = { gross: 0, cost: 0 }); bd.cost += amt; }
+  }
+  S.expenses.forEach(function (e) { if (e.date >= a && e.date <= b) addCost(e, false); });
+  recurIn(a, b).forEach(function (e) { addCost(e, true); });
+  r.work = r.workVar + r.workFix;
+  r.living = r.livingVar + r.livingFix;
+  r.uberFee = st.earnMode === 'fares' ? r.fares - r.earn : 0;
+  r.partner = r.gross * num(st.partnerPct) / 100;
+  r.tax = r.gross * num(st.taxPct) / 100;
+  r.net = r.gross - r.partner - r.tax - r.work;
+  r.left = r.net - r.living;
+  return r;
+}
+
+/* Recent pace from the last N days. */
+function basis() {
+  var st = S.settings, t = today(), n = Math.max(3, num(st.avgDays) || 14);
+  var r = sum(addD(t, -(n - 1)), t);
+  if (!r.days) {
+    var all = S.income.map(function (x) { return x.date; }).sort();
+    if (all.length) { r = sum(all[0], t); n = dayDiff(all[0], t) + 1; }
+  }
+  if (!r.days) return null;
+  return {
+    days: r.days, span: n,
+    perDay: r.gross / r.days,
+    varPerDay: r.workVar / r.days,
+    livPerCal: r.livingVar / n,
+    hoursPerDay: r.hours / r.days,
+    perHour: r.hours ? r.gross / r.hours : 0,
+    perKm: r.km ? r.gross / r.km : 0
+  };
+}
+
+function workDaysLeft(fromInclusive, b) {
+  var wd = S.settings.workDays, n = 0;
+  for (var d = fromInclusive; d <= b; d = addD(d, 1)) if (wd.indexOf(pd(d).getDay()) >= 0) n++;
+  return n;
+}
+
+/* Estimate for a period that contains today. */
+function project(a, b) {
+  var B = basis(); if (!B) return null;
+  var st = S.settings, t = today();
+  var act = sum(a, t);
+  var doneToday = S.income.some(function (x) { return x.date === t; });
+  var rem = workDaysLeft(doneToday ? addD(t, 1) : t, b);
+  var remCal = Math.max(0, dayDiff(t, b));
+  var fix = sum(addD(t, 1), b); // only regular costs matter here
+  var g = act.gross + B.perDay * rem;
+  var p = num(st.partnerPct) / 100, tx = num(st.taxPct) / 100;
+  var work = act.work + B.varPerDay * rem + fix.workFix;
+  var living = act.living + B.livPerCal * remCal + fix.livingFix;
+  var net = g * (1 - p - tx) - work;
+  return { gross: g, partner: g * p, tax: g * tx, work: work, living: living, net: net, left: net - living, rem: rem, B: B, act: act,
+    needPerDay: function (goal) {
+      var k = 1 - p - tx; if (k <= 0) return null;
+      var need = (goal + work) / k - act.gross;
+      if (need <= 0) return 0;
+      return rem > 0 ? need / rem : Infinity;
+    } };
+}
+
+/* Pace for N weeks with given daily earnings. */
+function pace(perDay, daysPerWeek, varPerDay, weeks, livPerCal) {
+  var st = S.settings, days = daysPerWeek * weeks;
+  var g = perDay * days, p = num(st.partnerPct) / 100, tx = num(st.taxPct) / 100;
+  var work = varPerDay * days + recurPerWeek(true) * weeks;
+  var living = (livPerCal || 0) * 7 * weeks + recurPerWeek(false) * weeks;
+  var net = g * (1 - p - tx) - work;
+  return { gross: g, partner: g * p, tax: g * tx, work: work, living: living, net: net, left: net - living };
+}
+
+/* ---------- UI plumbing ---------- */
+var tab = 'home', ui = { hist: 'all', histN: 40, per: 'month', off: 0 };
+var $view = document.getElementById('view');
+function render() {
+  document.documentElement.setAttribute('data-theme', S.settings.theme === 'light' ? 'light' : 'dark');
+  var f = { home: vHome, history: vHistory, stats: vStats, plan: vPlan, settings: vSettings }[tab] || vHome;
+  $view.innerHTML = f();
+  var dock = document.querySelectorAll('#dock [data-tab]');
+  for (var i = 0; i < dock.length; i++) dock[i].className = dock[i].getAttribute('data-tab') === tab ? 'on' : '';
+  fillIcons(document);
+  afterRender();
+}
+function fillIcons(root) {
+  var els = root.querySelectorAll('i[data-ic]');
+  for (var i = 0; i < els.length; i++) { els[i].outerHTML = icon(els[i].getAttribute('data-ic')); }
+}
+function go(t) { if (tab !== t) { tab = t; render(); window.scrollTo(0, 0); } }
+function toast(msg) {
+  var t = document.getElementById('toast'); t.textContent = msg; t.className = 'show';
+  clearTimeout(toast._t); toast._t = setTimeout(function () { t.className = ''; }, 2200);
+}
+function vibrate() { try { if (navigator.vibrate) navigator.vibrate(12); } catch (e) { } }
+
+/* sheet */
+var sheetOpen = false, sheetCb = null;
+function openSheet(html, onClose) {
+  var sh = document.getElementById('sheet');
+  sh.innerHTML = '<div class="grab"></div>' + html;
+  fillIcons(sh);
+  sh.scrollTop = 0;
+  document.getElementById('sheetwrap').className = 'open';
+  if (!sheetOpen) { try { history.pushState({ sheet: 1 }, ''); } catch (e) { } }
+  sheetOpen = true; sheetCb = onClose || null;
+}
+function closeSheet(fromPop) {
+  if (!sheetOpen) return;
+  sheetOpen = false;
+  document.getElementById('sheetwrap').className = '';
+  var cb = sheetCb; sheetCb = null; if (cb) cb();
+  if (!fromPop) { try { history.back(); } catch (e) { } }
+}
+window.addEventListener('popstate', function () { if (sheetOpen) closeSheet(true); });
+document.getElementById('scrim').addEventListener('click', function () { closeSheet(); });
+/* swipe down to close */
+(function () {
+  var sh = document.getElementById('sheet'), y0 = null, dy = 0;
+  sh.addEventListener('touchstart', function (e) { y0 = sh.scrollTop <= 0 ? e.touches[0].clientY : null; dy = 0; }, { passive: true });
+  sh.addEventListener('touchmove', function (e) { if (y0 === null) return; dy = e.touches[0].clientY - y0; if (dy > 0) { sh.style.transition = 'none'; sh.style.transform = 'translateY(' + dy + 'px)'; } }, { passive: true });
+  sh.addEventListener('touchend', function () { sh.style.transition = ''; sh.style.transform = ''; if (y0 !== null && dy > 110) closeSheet(); y0 = null; });
+})();
+
+/* Android back button */
+window.dbBack = function () {
+  if (sheetOpen) { closeSheet(); return 'ok'; }
+  if (tab !== 'home') { go('home'); return 'ok'; }
+  return 'exit';
+};
+
+/* ---------- Home ---------- */
+function vHome() {
+  var t = today(), st = S.settings;
+  var d = sum(t, t), w = sum(weekStart(t), t), m = sum(monthStart(t), t);
+  var pm = project(monthStart(t), monthEnd(t));
+  var dt = new Date();
+  var h = '<div class="top"><div><h1>DriveBook</h1><div class="sub">' + WDL[dt.getDay()] + ', ' + dt.getDate() + ' ' + MONL[dt.getMonth()] + '</div></div>' +
+    '<button class="iconbtn" data-act="settings" aria-label="Settings"><i data-ic="gear"></i></button></div>';
+
+  if (!S.settings.setup) h += '<div class="note">New here? <b data-act="setup" style="color:var(--blue)">Set up in 1 minute</b> so the net amounts are right (partner fee, tax, rent).</div>';
+
+  /* shift timer */
+  if (S.shift) {
+    h += '<div class="card shift"><div><div class="small mut"><span class="dot"></span>Shift running since ' + new Date(S.shift.start).toTimeString().slice(0, 5) + '</div>' +
+      '<div class="t" id="shiftT">' + hrs((Date.now() - S.shift.start) / 36e5) + '</div></div>' +
+      '<button class="btn danger" data-act="shiftStop">' + icon('stop') + 'End shift</button></div>';
+  }
+
+  /* today */
+  h += '<div class="card hero"><div class="row"><span class="lbl">Today you earned</span>' +
+    (S.shift ? '' : '<button class="btn sm" data-act="shiftStart">' + icon('play') + 'Start shift</button>') + '</div>' +
+    '<div class="big green">' + money(d.gross) + '</div>' +
+    '<div class="grid3" style="margin-top:10px">' +
+    mini('Net today', money(d.net), d.net < 0 ? 'neg' : '') +
+    mini('Costs today', money(d.work + d.livingVar)) +
+    mini('Per hour', d.hours ? money(d.gross / d.hours, 0) : '-') + '</div></div>';
+
+  /* quick add */
+  h += '<div class="quick">' +
+    '<button data-act="addInc"><span class="ic g">' + icon('coins') + '</span>Earnings</button>' +
+    '<button data-act="addFuel"><span class="ic a">' + icon('fuel') + '</span>Fuel</button>' +
+    '<button data-act="addExp"><span class="ic r">' + icon('wallet') + '</span>Expense</button></div>';
+
+  /* week */
+  var wGoal = num(st.goalMonth) > 0 ? num(st.goalMonth) * 12 / 52 : 0;
+  h += '<div class="card"><h3>This week <small class="mut">' + pd(weekStart(t)).getDate() + ' ' + MON[pd(weekStart(t)).getMonth()] + ' - ' + pd(addD(weekStart(t), 6)).getDate() + ' ' + MON[pd(addD(weekStart(t), 6)).getMonth()] + '</small></h3>' +
+    '<div class="grid3">' + mini('Earned', money0(w.gross)) + mini('Costs', money0(w.work + w.partner + w.tax)) + mini('Net', money0(w.net), w.net < 0 ? 'neg' : 'pos') + '</div>' +
+    (wGoal ? '<div class="bar' + (w.net < wGoal * 0.5 ? ' amber' : '') + '"><div style="width:' + pct(w.net, wGoal) + '%"></div></div><div class="tiny mut">' + money0(Math.max(0, w.net)) + ' of ' + money0(wGoal) + ' weekly goal</div>' : '') +
+    '</div>';
+
+  /* month + estimate */
+  h += '<div class="card"><h3>' + MONL[dt.getMonth()] + ' <small class="mut">' + w.days + ' days this week, ' + m.days + ' this month</small></h3>' +
+    '<div class="grid3">' + mini('Earned', money0(m.gross)) + mini('Costs', money0(m.work + m.partner + m.tax)) + mini('Net', money0(m.net), m.net < 0 ? 'neg' : 'pos') + '</div>';
+  if (pm) {
+    h += '<hr class="sep"><div class="row"><span class="small mut">Month-end estimate</span><span class="tiny mut">' + pm.rem + (pm.rem === 1 ? ' work day left' : ' work days left') + '</span></div>' +
+      '<div class="grid2" style="margin-top:8px">' + mini('Earnings', money0(pm.gross)) + mini('Net', money0(pm.net), pm.net < 0 ? 'neg' : 'pos') + '</div>' +
+      '<div class="row" style="margin-top:10px"><span class="small">Left after rent and living costs</span><b class="' + (pm.left < 0 ? 'neg' : '') + '">' + money0(pm.left) + '</b></div>';
+    if (num(st.goalMonth) > 0) {
+      var need = pm.needPerDay(num(st.goalMonth));
+      h += '<div class="bar' + (pm.net < num(st.goalMonth) ? ' amber' : '') + '"><div style="width:' + pct(m.net, num(st.goalMonth)) + '%"></div></div>' +
+        '<div class="tiny mut">' + (need === 0 ? 'Goal of ' + money0(num(st.goalMonth)) + ' reached. Well done.' : need === Infinity || need === null ? 'No work days left to reach the goal.' : 'To reach ' + money0(num(st.goalMonth)) + ' net: earn about <b>' + money0(need) + '</b> per work day') + '</div>';
+    }
+  } else h += '<div class="tiny mut" style="margin-top:10px">Add your earnings for a few days and you will see a month-end estimate here.</div>';
+  h += '</div>';
+
+  /* rates */
+  var B = basis();
+  if (B) {
+    h += '<div class="card"><h3>Your averages <small class="mut">last ' + B.span + ' days</small></h3><div class="grid3">' +
+      mini('Per work day', money0(B.perDay)) + mini('Per hour', B.perHour ? money(B.perHour, 0) : '-') + mini('Per km', B.perKm ? money(B.perKm) : '-') + '</div></div>';
+  }
+
+  /* recent */
+  var rec = entries().slice(0, 5);
+  if (rec.length) {
+    h += '<div class="row" style="margin:16px 4px 8px"><b>Recent</b><button class="small" style="color:var(--blue)" data-tab="history">See all</button></div>' + rec.map(itemHtml).join('');
+  }
+  return h;
+}
+function mini(k, v, cls) { return '<div class="mini"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div></div>'; }
+
+/* ---------- History ---------- */
+function entries() {
+  var a = S.income.map(function (x) { return { k: 'inc', d: x }; }).concat(S.expenses.map(function (x) { return { k: 'exp', d: x }; }));
+  a.sort(function (x, y) { return x.d.date < y.d.date ? 1 : x.d.date > y.d.date ? -1 : (y.d.ts || 0) - (x.d.ts || 0); });
+  return a;
+}
+function itemHtml(e) {
+  var x = e.d;
+  if (e.k === 'inc') {
+    var bits = [];
+    if (num(x.trips)) bits.push(num(x.trips) + ' trips');
+    if (num(x.hours)) bits.push(hrs(num(x.hours)));
+    if (num(x.km)) bits.push(fmtN(num(x.km), 0) + ' km');
+    if (num(x.tips)) bits.push('tips ' + money(num(x.tips)));
+    if (x.note) bits.push(esc(x.note));
+    return '<button class="item" style="width:100%;text-align:left" data-act="editInc" data-id="' + x.id + '"><span class="ic g">' + icon('coins') + '</span><span class="mid"><div class="t1">' + esc(x.platform || 'Uber') + ' earnings</div><div class="t2">' + (bits.join(' · ') || fmtDate(x.date)) + '</div></span><span class="amt pos">+' + money(grossOf(x)) + '</span></button>';
+  }
+  var c = CATS[x.cat] || CATS.other, b2 = [];
+  if (x.liters) b2.push(fmtN(num(x.liters)) + ' L');
+  if (x.liters && num(x.amount)) b2.push(money(num(x.amount) / num(x.liters)) + '/L');
+  if (x.odo) b2.push(fmtN(num(x.odo), 0) + ' km on clock');
+  if (x.note) b2.push(esc(x.note));
+  return '<button class="item" style="width:100%;text-align:left" data-act="editExp" data-id="' + x.id + '"><span class="ic ' + (c.w ? 'r' : 'b') + '">' + icon(c.i) + '</span><span class="mid"><div class="t1">' + c.n + '</div><div class="t2">' + (b2.join(' · ') || (c.w ? 'Work cost' : 'Living cost')) + '</div></span><span class="amt neg">-' + money(num(x.amount)) + '</span></button>';
+}
+function vHistory() {
+  var h = '<div class="top"><div><h1>History</h1><div class="sub">Tap an entry to change or delete it</div></div></div>';
+  h += '<div class="seg"><button data-hist="all" class="' + (ui.hist === 'all' ? 'on' : '') + '">All</button><button data-hist="inc" class="' + (ui.hist === 'inc' ? 'on' : '') + '">Earnings</button><button data-hist="exp" class="' + (ui.hist === 'exp' ? 'on' : '') + '">Expenses</button><button data-hist="rec" class="' + (ui.hist === 'rec' ? 'on' : '') + '">Regular</button></div>';
+  if (ui.hist === 'rec') return h + vRecurring();
+  var list = entries().filter(function (e) { return ui.hist === 'all' || e.k === ui.hist; });
+  if (!list.length) return h + '<div class="empty">' + icon('list') + '<div>Nothing here yet.<br>Tap the green + to add your first entry.</div></div>';
+  var shown = list.slice(0, ui.histN), cur = '';
+  shown.forEach(function (e) {
+    if (e.d.date !== cur) {
+      cur = e.d.date;
+      var s = sum(cur, cur);
+      h += '<div class="dayhead"><span>' + fmtDate(cur, true) + '</span><span>' + (s.gross ? '<span class="pos">' + money(s.gross) + '</span>' : '') + (s.workVar + s.livingVar ? ' <span class="neg">-' + money(s.workVar + s.livingVar) + '</span>' : '') + '</span></div>';
+    }
+    h += itemHtml(e);
+  });
+  if (list.length > ui.histN) h += '<button class="btn block" data-act="more" style="margin-top:8px">Show more</button>';
+  return h;
+}
+function vRecurring() {
+  var h = '<div class="note">Regular costs are counted automatically on their day (for example car rent every Monday, room rent on the 1st). Do not add them again as expenses.</div>';
+  if (!S.recurring.length) h += '<div class="empty">' + icon('repeat') + '<div>No regular costs yet.</div></div>';
+  S.recurring.forEach(function (r) {
+    var c = CATS[r.cat] || CATS.other;
+    var when = r.every === 'day' ? 'Every day' : r.every === 'week' ? 'Every ' + WDL[+r.day] : 'Every month on day ' + r.day;
+    h += '<button class="item" style="width:100%;text-align:left;' + (r.paused ? 'opacity:.5' : '') + '" data-act="editRec" data-id="' + r.id + '"><span class="ic ' + (c.w ? 'r' : 'b') + '">' + icon(c.i) + '</span><span class="mid"><div class="t1">' + esc(r.name || c.n) + '</div><div class="t2">' + when + (r.paused ? ' · paused' : '') + '</div></span><span class="amt">' + money(num(r.amount)) + '</span></button>';
+  });
+  var wk = recurPerWeek(true) + recurPerWeek(false);
+  if (S.recurring.length) h += '<div class="tiny mut" style="margin:8px 4px">Together about ' + money0(wk) + ' a week, ' + money0(wk * 52 / 12) + ' a month.</div>';
+  return h + '<button class="btn pri block" data-act="addRec" style="margin-top:8px">' + icon('plus') + 'Add regular cost</button>';
+}
+
+/* ---------- Stats ---------- */
+function period() {
+  var t = today(), a, b, label;
+  if (ui.per === 'week') { a = addD(weekStart(t), 7 * ui.off); b = addD(a, 6); label = pd(a).getDate() + ' ' + MON[pd(a).getMonth()] + ' - ' + pd(b).getDate() + ' ' + MON[pd(b).getMonth()]; if (ui.off === 0) label = 'This week'; if (ui.off === -1) label = 'Last week'; }
+  else if (ui.per === 'month') { var d = new Date(); d = new Date(d.getFullYear(), d.getMonth() + ui.off, 1); a = ds(d); b = monthEnd(a); label = MONL[d.getMonth()] + ' ' + d.getFullYear(); }
+  else if (ui.per === 'year') { var y = new Date().getFullYear() + ui.off; a = y + '-01-01'; b = y + '-12-31'; label = String(y); }
+  else { var all = S.income.map(function (x) { return x.date; }).concat(S.expenses.map(function (x) { return x.date; })).sort(); a = all[0] || t; b = t; label = 'All time'; }
+  return { a: a, b: b, label: label };
+}
+function vStats() {
+  var P = period(), t = today();
+  var end = P.b > t ? t : P.b; // regular costs only up to today
+  var r = sum(P.a, end < P.a ? P.a : end);
+  var h = '<div class="top"><div><h1>Stats</h1><div class="sub">Where the money comes from and goes</div></div></div>';
+  h += '<div class="seg">' + ['week', 'month', 'year', 'all'].map(function (p) { return '<button data-per="' + p + '" class="' + (ui.per === p ? 'on' : '') + '">' + { week: 'Week', month: 'Month', year: 'Year', all: 'All' }[p] + '</button>'; }).join('') + '</div>';
+  h += '<div class="pager">' + (ui.per !== 'all' ? '<button class="iconbtn" data-act="prev">' + icon('left') + '</button>' : '<span></span>') + '<b>' + P.label + '</b>' + (ui.per !== 'all' ? '<button class="iconbtn" data-act="next" ' + (ui.off >= 0 ? 'style="opacity:.3" disabled' : '') + '>' + icon('right') + '</button>' : '<span></span>') + '</div>';
+
+  /* breakdown */
+  h += '<div class="card"><h3>From earnings to your pocket</h3><ul class="wf">';
+  if (S.settings.earnMode === 'fares') h += li('Fares (before Uber fee)', r.fares) + li('Uber fee', -r.uberFee);
+  h += li('Earnings' + (r.tips ? ' incl. ' + money0(r.tips) + ' tips' : ''), r.gross, 'tot');
+  if (num(S.settings.partnerPct)) h += li('Partner commission (' + fmtN(num(S.settings.partnerPct), 1) + '%)', -r.partner);
+  if (num(S.settings.taxPct)) h += li('Tax to set aside (' + fmtN(num(S.settings.taxPct), 1) + '%)', -r.tax);
+  Object.keys(r.cats).filter(isWork).sort(function (x, y) { return r.cats[y] - r.cats[x]; }).forEach(function (c) { h += li(CATS[c].n, -r.cats[c]); });
+  h += li('Net from driving', r.net, 'tot');
+  Object.keys(r.cats).filter(function (c) { return !isWork(c); }).sort(function (x, y) { return r.cats[y] - r.cats[x]; }).forEach(function (c) { h += li((CATS[c] || CATS.other).n, -r.cats[c]); });
+  h += li('Left for you', r.left, 'tot final') + '</ul>';
+  if (r.gross > 0) h += '<div class="tiny mut" style="margin-top:8px">You keep ' + fmtN(pct(Math.max(0, r.net), r.gross), 0) + '% of what you earn after work costs.</div>';
+  h += '</div>';
+
+  /* chart */
+  h += '<div class="card"><h3>' + (ui.per === 'year' || ui.per === 'all' ? 'By month' : 'By day') + ' <small class="mut"><span style="color:var(--green)">■</span> earned <span style="color:var(--red)">■</span> ' + (ui.per === 'year' || ui.per === 'all' ? 'work costs' : 'fuel and other costs') + '</small></h3>' + barChart(P) + '</div>';
+
+  /* rates */
+  h += '<div class="card"><h3>Rates</h3><div class="grid3">' +
+    mini('Work days', r.days) + mini('Hours', r.hours ? hrs(r.hours) : '-') + mini('Trips', r.trips || '-') +
+    mini('Per day', r.days ? money0(r.gross / r.days) : '-') + mini('Per hour', r.hours ? money(r.gross / r.hours, 0) : '-') + mini('Net / hour', r.hours ? money(r.net / r.hours, 0) : '-') +
+    mini('Per trip', r.trips ? money(r.gross / r.trips) : '-') + mini('Per km', r.km ? money(r.gross / r.km) : '-') + mini('Fuel / km', r.km && r.fuel ? money(r.fuel / r.km) : '-') +
+    '</div>' + (r.gross && r.fuel ? '<div class="tiny mut" style="margin-top:8px">Fuel takes ' + fmtN(r.fuel / r.gross * 100, 0) + '% of your earnings.</div>' : '') + fuelEconomy(P.a, P.b) + '</div>';
+
+  /* where money goes */
+  var cats = Object.keys(r.cats).sort(function (x, y) { return r.cats[y] - r.cats[x]; });
+  if (cats.length) {
+    var tot = r.work + r.living;
+    h += '<div class="card"><h3>Where the money goes</h3>' + cats.map(function (c) {
+      var cc = CATS[c] || CATS.other;
+      return '<div class="hb"><div class="row"><span>' + cc.n + '</span><b>' + money0(r.cats[c]) + ' <span class="mut tiny">' + fmtN(pct(r.cats[c], tot), 0) + '%</span></b></div><div class="bar' + (cc.w ? '' : ' amber') + '"><div style="width:' + pct(r.cats[c], cats.length ? r.cats[cats[0]] : 1) + '%;' + (cc.w ? 'background:var(--red)' : '') + '"></div></div></div>';
+    }).join('') + '</div>';
+  }
+
+  /* platforms */
+  var pl = Object.keys(r.plat);
+  if (pl.length > 1) {
+    h += '<div class="card"><h3>By app</h3>' + pl.sort(function (x, y) { return r.plat[y] - r.plat[x]; }).map(function (p) {
+      return '<div class="hb"><div class="row"><span>' + esc(p) + '</span><b>' + money0(r.plat[p]) + '</b></div><div class="bar"><div style="width:' + pct(r.plat[p], r.gross) + '%"></div></div></div>';
+    }).join('') + '</div>';
+  }
+
+  /* best days */
+  h += weekdayCard();
+  h += monthsCard();
+  return h;
+}
+function li(k, v, cls) { return '<li class="' + (cls || '') + '"><span' + (cls ? '' : ' class="m"') + '>' + k + '</span><span class="' + (v < 0 && !cls ? '' : v < 0 ? 'neg' : cls ? 'pos' : '') + '">' + (v < 0 && !cls ? '- ' + money(-v) : money(v)) + '</span></li>'; }
+
+function barChart(P) {
+  var t = today(), buckets = [];
+  if (ui.per === 'year' || ui.per === 'all') {
+    var d = pd(P.a); d = new Date(d.getFullYear(), d.getMonth(), 1);
+    var endD = pd(P.b > t ? t : P.b);
+    if (ui.per === 'year') endD = pd(P.b);
+    while (d <= endD && buckets.length < 36) {
+      var a = ds(d), b = monthEnd(a), r = sum(a, b > t ? t : b);
+      buckets.push({ l: MON[d.getMonth()].charAt(0) + (ui.per === 'all' ? '' : ''), g: r.gross, c: r.work, k: MON[d.getMonth()] + ' ' + d.getFullYear() });
+      d = new Date(d.getFullYear(), d.getMonth() + 1, 1);
+    }
+  } else {
+    for (var s = P.a; s <= P.b; s = addD(s, 1)) {
+      var rr = s > t ? { gross: 0, workVar: 0 } : sum(s, s);
+      buckets.push({ l: ui.per === 'week' ? WD[pd(s).getDay()] : (pd(s).getDate() % 5 === 1 ? String(pd(s).getDate()) : ''), g: rr.gross, c: rr.workVar, k: fmtDate(s) });
+    }
+  }
+  var max = 1; buckets.forEach(function (b) { max = Math.max(max, b.g, b.c); });
+  var W = 320, H = 150, n = buckets.length, bw = W / n, pad = Math.max(1, bw * 0.18);
+  var svg = '<svg class="chart" viewBox="0 0 ' + W + ' ' + (H + 14) + '">';
+  buckets.forEach(function (b, i) {
+    var x = i * bw, gh = b.g / max * (H - 8), ch = b.c / max * (H - 8);
+    var half = (bw - pad * 2) / 2;
+    svg += '<rect x="' + (x + pad) + '" y="' + (H - gh) + '" width="' + Math.max(1, half) + '" height="' + gh + '" rx="1.5" fill="var(--green)"><title>' + b.k + ': ' + money0(b.g) + '</title></rect>';
+    svg += '<rect x="' + (x + pad + half) + '" y="' + (H - ch) + '" width="' + Math.max(1, half) + '" height="' + ch + '" rx="1.5" fill="var(--red)" opacity=".8"></rect>';
+    if (b.l) svg += '<text x="' + (x + bw / 2) + '" y="' + (H + 12) + '" text-anchor="middle">' + b.l + '</text>';
+  });
+  svg += '<line x1="0" x2="' + W + '" y1="' + H + '" y2="' + H + '" stroke="var(--line)"/></svg>';
+  var best = buckets.slice().sort(function (x, y) { return y.g - x.g; })[0];
+  return svg + (best && best.g ? '<div class="tiny mut">Best: ' + best.k + ', ' + money0(best.g) + '</div>' : '');
+}
+function fuelEconomy(a, b) {
+  var f = S.expenses.filter(function (e) { return e.cat === 'fuel' && num(e.odo) > 0 && num(e.liters) > 0; }).sort(function (x, y) { return num(x.odo) - num(y.odo); });
+  if (f.length < 2) return '';
+  var liters = 0; for (var i = 1; i < f.length; i++) liters += num(f[i].liters);
+  var km = num(f[f.length - 1].odo) - num(f[0].odo);
+  if (km <= 0) return '';
+  var cost = 0; for (i = 1; i < f.length; i++) cost += num(f[i].amount);
+  return '<div class="tiny mut" style="margin-top:6px">Your car uses about <b>' + fmtN(liters / km * 100, 1) + ' L per 100 km</b> (fuel ' + money(cost / km) + ' per km), from ' + f.length + ' fill-ups with the km on the clock.</div>';
+}
+function weekdayCard() {
+  var by = [0, 0, 0, 0, 0, 0, 0].map(function () { return { g: 0, d: {}, h: 0 }; });
+  S.income.forEach(function (x) { var w = pd(x.date).getDay(); by[w].g += grossOf(x); by[w].d[x.date] = 1; by[w].h += num(x.hours); });
+  var rows = [1, 2, 3, 4, 5, 6, 0].map(function (w) { var n = Object.keys(by[w].d).length; return { w: w, avg: n ? by[w].g / n : 0, ph: by[w].h ? by[w].g / by[w].h : 0, n: n }; });
+  var max = 0; rows.forEach(function (r) { max = Math.max(max, r.avg); });
+  if (!max) return '';
+  var best = rows.slice().sort(function (a, b) { return b.avg - a.avg; })[0];
+  return '<div class="card"><h3>Best days to drive <small class="mut">all time average</small></h3>' + rows.map(function (r) {
+    return '<div class="hb"><div class="row"><span>' + WDL[r.w] + '</span><b>' + (r.n ? money0(r.avg) : '-') + (r.ph ? ' <span class="mut tiny">' + money0(r.ph) + '/h</span>' : '') + '</b></div><div class="bar"><div style="width:' + pct(r.avg, max) + '%;' + (r.w === best.w ? '' : 'opacity:.55') + '"></div></div></div>';
+  }).join('') + '<div class="tiny mut" style="margin-top:6px">' + WDL[best.w] + ' pays best on average.</div></div>';
+}
+function monthsCard() {
+  var t = today(), d = new Date(), rows = '';
+  for (var i = 0; i < 6; i++) {
+    var m = new Date(d.getFullYear(), d.getMonth() - i, 1), a = ds(m), b = monthEnd(a), r = sum(a, b > t ? t : b);
+    if (!r.gross && !r.work && i > 0) continue;
+    rows += '<tr><td>' + MON[m.getMonth()] + '</td><td>' + money0(r.gross) + '</td><td>' + money0(r.work + r.partner + r.tax) + '</td><td class="' + (r.net < 0 ? 'neg' : 'pos') + '">' + money0(r.net) + '</td><td class="' + (r.left < 0 ? 'neg' : '') + '">' + money0(r.left) + '</td></tr>';
+  }
+  if (!rows) return '';
+  return '<div class="card"><h3>Last months</h3><table style="width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums" class="mtab"><tr class="mut"><td></td><td>Earned</td><td>Costs</td><td>Net</td><td>Left</td></tr>' + rows + '</table></div>';
+}
+
+/* ---------- Plan ---------- */
+var calc = null;
+function vPlan() {
+  var t = today(), st = S.settings, B = basis();
+  var pm = project(monthStart(t), monthEnd(t)), pw = project(weekStart(t), addD(weekStart(t), 6));
+  var h = '<div class="top"><div><h1>Plan</h1><div class="sub">Estimates from your own numbers</div></div></div>';
+  if (!B) h += '<div class="note">Add your earnings for a few days and this page will estimate your week, month and year. You can already use the calculator below.</div>';
+  if (pm) {
+    var dt = new Date(), dim = pd(monthEnd(t)).getDate();
+    h += '<div class="card hero"><span class="lbl">' + MONL[dt.getMonth()] + ' estimate</span><div class="big ' + (pm.net < 0 ? 'neg' : 'green') + '">' + money0(pm.net) + '</div><div class="small mut">net from driving, after fees, tax and work costs</div>' +
+      '<div class="bar"><div style="width:' + pct(dt.getDate(), dim) + '%;background:var(--blue)"></div></div><div class="tiny mut">Day ' + dt.getDate() + ' of ' + dim + ' · ' + pm.rem + (pm.rem === 1 ? ' work day left' : ' work days left') + '</div>' +
+      '<ul class="wf" style="margin-top:10px">' + li('Earnings', pm.gross, 'tot') + (pm.partner ? li('Partner fee', -pm.partner) : '') + (pm.tax ? li('Tax to set aside', -pm.tax) : '') + li('Work costs (fuel, car, other)', -pm.work) + li('Net from driving', pm.net, 'tot') + li('Rent and living costs', -pm.living) + li('Left for you', pm.left, 'tot final') + '</ul></div>';
+  }
+  if (pw) {
+    h += '<div class="card"><h3>This week estimate</h3><div class="grid3">' + mini('Earnings', money0(pw.gross)) + mini('Net', money0(pw.net), pw.net < 0 ? 'neg' : 'pos') + mini('Left', money0(pw.left), pw.left < 0 ? 'neg' : '') + '</div></div>';
+  }
+
+  /* goal */
+  var goal = num(st.goalMonth);
+  h += '<div class="card"><h3>Monthly goal <button class="small" style="color:var(--blue);text-transform:none;letter-spacing:0" data-act="setGoal">' + (goal ? 'Change' : 'Set goal') + '</button></h3>';
+  if (goal && pm) {
+    var need = pm.needPerDay(goal);
+    var ok = pm.net >= goal;
+    h += '<div class="row"><span>Goal (net)</span><b>' + money0(goal) + '</b></div><div class="row"><span>Estimate</span><b class="' + (ok ? 'pos' : 'amb') + '">' + money0(pm.net) + '</b></div>' +
+      '<div class="bar' + (ok ? '' : ' amber') + '"><div style="width:' + pct(pm.act.net, goal) + '%"></div></div><div class="tiny mut">' + money0(Math.max(0, pm.act.net)) + ' made so far</div>' +
+      '<div class="note ' + (ok ? '' : 'warn') + '" style="margin:10px 0 0">' + (need === 0 ? 'You already reached your goal this month.' : need === Infinity || need === null ? 'No work days left this month to reach the goal.' : (ok ? 'On track. ' : 'Not on track yet. ') + 'You need about <b>' + money0(need) + '</b> earnings per work day for the rest of the month (now ' + money0(B.perDay) + ').' + (B.perHour ? ' That is about ' + fmtN(need / B.perHour, 1) + ' hours a day at your usual ' + money0(B.perHour) + ' per hour.' : '')) + '</div>';
+  } else if (goal) h += '<div class="small mut">Goal: ' + money0(goal) + ' net a month. Add earnings to see if you are on track.</div>';
+  else h += '<div class="small mut">Set how much you want to keep each month (after fees, tax and work costs) and the app will tell you how much to earn each day.</div>';
+  h += '</div>';
+
+  /* pace */
+  if (B) {
+    var wd = st.workDays.length;
+    var rows = [['Week', 1], ['Month', 52 / 12], ['Year', 52]].map(function (p) {
+      var r = pace(B.perDay, wd, B.varPerDay, p[1], B.livPerCal);
+      return '<tr><td>' + p[0] + '</td><td>' + money0(r.gross) + '</td><td class="' + (r.net < 0 ? 'neg' : 'pos') + '">' + money0(r.net) + '</td><td class="' + (r.left < 0 ? 'neg' : '') + '">' + money0(r.left) + '</td></tr>';
+    }).join('');
+    h += '<div class="card"><h3>At your current pace</h3><table style="width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums" class="mtab"><tr class="mut"><td></td><td>Earned</td><td>Net</td><td>Left</td></tr>' + rows + '</table>' +
+      '<div class="tiny mut" style="margin-top:8px">Based on ' + money0(B.perDay) + ' per work day (last ' + B.span + ' days, ' + B.days + ' worked), ' + wd + ' work days a week, fuel and other costs at your usual rate, plus your regular costs.</div></div>';
+  }
+
+  /* calculator */
+  if (!calc) calc = { perDay: B ? Math.round(B.perDay) : 400, days: st.workDays.length || 6, fuel: B ? Math.round(B.varPerDay) : 80 };
+  h += '<div class="card"><h3>What if calculator</h3><div class="grid3">' +
+    '<div class="f"><label>Earn per day</label><input class="inp" inputmode="decimal" data-calc="perDay" value="' + calc.perDay + '"></div>' +
+    '<div class="f"><label>Days a week</label><input class="inp" inputmode="numeric" data-calc="days" value="' + calc.days + '"></div>' +
+    '<div class="f"><label>Fuel etc. per day</label><input class="inp" inputmode="decimal" data-calc="fuel" value="' + calc.fuel + '"></div></div><div id="calcOut">' + calcOut() + '</div></div>';
+  return h;
+}
+function calcOut() {
+  var B = basis();
+  var w = pace(num(calc.perDay), Math.min(7, num(calc.days)), num(calc.fuel), 1, B ? B.livPerCal : 0);
+  var m = pace(num(calc.perDay), Math.min(7, num(calc.days)), num(calc.fuel), 52 / 12, B ? B.livPerCal : 0);
+  return '<table style="width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums" class="mtab"><tr class="mut"><td></td><td>Week</td><td>Month</td></tr>' +
+    '<tr><td>Earnings</td><td>' + money0(w.gross) + '</td><td>' + money0(m.gross) + '</td></tr>' +
+    (w.partner ? '<tr><td>Partner fee</td><td>-' + money0(w.partner) + '</td><td>-' + money0(m.partner) + '</td></tr>' : '') +
+    (w.tax ? '<tr><td>Tax</td><td>-' + money0(w.tax) + '</td><td>-' + money0(m.tax) + '</td></tr>' : '') +
+    '<tr><td>Work costs</td><td>-' + money0(w.work) + '</td><td>-' + money0(m.work) + '</td></tr>' +
+    '<tr style="font-weight:700"><td>Net</td><td class="' + (w.net < 0 ? 'neg' : 'pos') + '">' + money0(w.net) + '</td><td class="' + (m.net < 0 ? 'neg' : 'pos') + '">' + money0(m.net) + '</td></tr>' +
+    '<tr><td>Living costs</td><td>-' + money0(w.living) + '</td><td>-' + money0(m.living) + '</td></tr>' +
+    '<tr style="font-weight:700"><td>Left for you</td><td class="' + (w.left < 0 ? 'neg' : '') + '">' + money0(w.left) + '</td><td class="' + (m.left < 0 ? 'neg' : '') + '">' + money0(m.left) + '</td></tr></table>' +
+    '<div class="tiny mut" style="margin-top:8px">Uses your partner fee, tax and regular costs from Settings.</div>';
+}
+
+/* ---------- Settings ---------- */
+function vSettings() {
+  var st = S.settings;
+  var h = '<div class="top"><button class="iconbtn" data-tab="home">' + icon('left') + '</button><h1 style="flex:1;margin-left:12px">Settings</h1></div>';
+  h += '<div class="sech">How you earn</div><div class="set">' +
+    setRow('earnMode', 'What you enter as earnings', st.earnMode === 'fares' ? 'Full fares' : 'Uber app earnings') +
+    (st.earnMode === 'fares' ? setRow('uberPct', 'Uber fee', fmtN(num(st.uberPct), 1) + '%') : '') +
+    setRow('partnerPct', 'Partner fee (% of earnings)', num(st.partnerPct) ? fmtN(num(st.partnerPct), 1) + '%' : 'None') +
+    setRow('taxPct', 'Tax / ZUS to set aside', num(st.taxPct) ? fmtN(num(st.taxPct), 1) + '%' : 'None') +
+    setRow('workDays', 'Work days', st.workDays.length + ' a week') +
+    setRow('goalMonth', 'Monthly goal (net)', num(st.goalMonth) ? money0(num(st.goalMonth)) : 'Not set') +
+    setRow('avgDays', 'Estimates based on last', st.avgDays + ' days') + '</div>';
+  h += '<div class="sech">Regular costs</div><div class="set"><button data-act="recList"><span class="lt">Car rent, room rent, fixed partner fee…<small>' + S.recurring.length + ' regular costs, about ' + money0((recurPerWeek(true) + recurPerWeek(false)) * 52 / 12) + ' a month</small></span>' + icon('right') + '</button></div>';
+  h += '<div class="sech">App</div><div class="set">' +
+    setRow('cur', 'Currency', st.cur) +
+    '<div class="li"><span class="lt">Light theme</span><button class="tg ' + (st.theme === 'light' ? 'on' : '') + '" data-act="theme"></button></div>' +
+    (NATIVE ? '<div class="li"><span class="lt">Daily reminder<small>Reminds you to enter the day' + (st.remind ? ' at ' + st.remindTime : '') + '</small></span><button class="tg ' + (st.remind ? 'on' : '') + '" data-act="remind"></button></div>' : '') +
+    (NATIVE && st.remind ? setRow('remindTime', 'Reminder time', st.remindTime) : '') +
+    '<button data-act="setup"><span class="lt">Run quick setup again</span>' + icon('right') + '</button></div>';
+  h += '<div class="sech">Your data</div><div class="set">' +
+    '<button data-act="backup"><span class="lt">Save a backup<small>' + (st.lastBackup ? 'Last saved ' + fmtDate(st.lastBackup) : 'Never saved. Do this every week or two.') + '</small></span>' + icon('download') + '</button>' +
+    '<button data-act="restore"><span class="lt">Restore from a backup</span>' + icon('upload') + '</button>' +
+    '<button data-act="csv"><span class="lt">Export to Excel (CSV)</span>' + icon('download') + '</button>' +
+    '<button data-act="wipe"><span class="lt neg">Delete all data</span>' + icon('trash') + '</button></div>';
+  h += '<div class="sech">About</div><div class="set">' +
+    (NATIVE && NATIVE.checkUpdate ? '<button data-act="update"><span class="lt">Check for updates</span>' + icon('refresh') + '</button>' : '') +
+    '<div class="li"><span class="lt">DriveBook ' + (NATIVE && NATIVE.version ? NATIVE.version() : VERSION) + '<small>Your data stays on this phone. Nothing is sent anywhere.</small></span></div></div>';
+  h += '<input type="file" id="fileIn" accept=".json,application/json,text/plain,*/*" style="display:none">';
+  return h;
+}
+function setRow(k, label, val) { return '<button data-set="' + k + '"><span class="lt">' + label + '</span><span class="rv">' + esc(val) + '</span>' + icon('right') + '</button>'; }
+
+function editSetting(k) {
+  var st = S.settings, html = '', title = '';
+  function numSheet(title, help, val, suffix) {
+    return '<div class="sh-title"><h2>' + title + '</h2></div><div class="f pre"><input class="inp bigin" id="sv" inputmode="decimal" value="' + (val || '') + '" placeholder="0"><span>' + suffix + '</span></div><div class="help">' + help + '</div><button class="btn pri block" data-act="saveSet" data-k="' + k + '" style="margin-top:14px">Save</button>';
+  }
+  if (k === 'uberPct') html = numSheet('Uber fee', 'Only used if you enter full fares. The app takes this % off to get your earnings.', st.uberPct, '%');
+  else if (k === 'partnerPct') html = numSheet('Partner fee', 'If your fleet partner takes a % of your earnings, enter it here. A fixed weekly fee goes under Regular costs instead.', st.partnerPct, '%');
+  else if (k === 'taxPct') html = numSheet('Tax / ZUS to set aside', 'The app keeps this % of your earnings aside so your net is real. For example ryczałt 8.5%. Put 0 if your partner already pays it for you.', st.taxPct, '%');
+  else if (k === 'goalMonth') html = numSheet('Monthly goal', 'How much you want to keep each month after fees, tax and work costs (before rent and food). Put 0 to turn off.', st.goalMonth, st.cur);
+  else if (k === 'avgDays') html = numSheet('Estimates based on', 'How many recent days to use for averages and estimates. 14 is a good start.', st.avgDays, 'days');
+  else if (k === 'remindTime') html = '<div class="sh-title"><h2>Reminder time</h2></div><div class="f"><input class="inp bigin" id="sv" type="time" value="' + st.remindTime + '"></div><button class="btn pri block" data-act="saveSet" data-k="remindTime">Save</button>';
+  else if (k === 'earnMode') html = '<div class="sh-title"><h2>What you enter</h2></div>' +
+    choice('earnMode', 'net', 'Uber app earnings', 'The amount the Uber app shows as your earnings (Uber fee already taken). Most drivers use this.', st.earnMode !== 'fares') +
+    choice('earnMode', 'fares', 'Full fares', 'What riders paid in total. The app takes off the Uber fee % for you.', st.earnMode === 'fares');
+  else if (k === 'cur') html = '<div class="sh-title"><h2>Currency</h2></div><div class="chips">' + ['zł', '€', '£', '$', 'AED', 'Kč'].map(function (c) { return '<button class="chip ' + (st.cur === c ? 'on' : '') + '" data-act="pickCur" data-v="' + c + '">' + c + '</button>'; }).join('') + '</div>';
+  else if (k === 'workDays') html = '<div class="sh-title"><h2>Work days</h2></div><div class="days" id="wdPick">' + [1, 2, 3, 4, 5, 6, 0].map(function (d) { return '<button data-wd="' + d + '" class="' + (st.workDays.indexOf(d) >= 0 ? 'on' : '') + '">' + WD[d] + '</button>'; }).join('') + '</div><div class="help">Used to count how many work days are left for estimates.</div><button class="btn pri block" data-act="saveWd" style="margin-top:14px">Save</button>';
+  openSheet(html);
+  var inp = document.getElementById('sv'); if (inp && inp.type !== 'time') setTimeout(function () { inp.focus(); inp.select(); }, 280);
+}
+function choice(k, v, t, d, on) {
+  return '<button class="item" style="width:100%;text-align:left;' + (on ? 'outline:2px solid var(--green)' : '') + '" data-act="pickChoice" data-k="' + k + '" data-v="' + v + '"><span class="mid"><div class="t1">' + t + '</div><div class="t2" style="white-space:normal">' + d + '</div></span></button>';
+}
+
+/* ---------- forms ---------- */
+var form = {};
+function incomeForm(x) {
+  var e = x || { date: today(), platform: S.lastPlatform || 'Uber' };
+  form = { kind: 'inc', id: e.id || null, platform: e.platform || 'Uber' };
+  var hasMore = num(e.bonus) || e.note;
+  var h = '<div class="sh-title"><h2>' + (e.id ? 'Edit earnings' : 'Add earnings') + '</h2>' + (e.id ? '<button class="iconbtn" data-act="delInc" data-id="' + e.id + '" style="color:var(--red)">' + icon('trash') + '</button>' : '') + '</div>' +
+    '<div class="chips">' + PLATFORMS.map(function (p) { return '<button class="chip ' + (form.platform === p ? 'on' : '') + '" data-plat="' + p + '">' + p + '</button>'; }).join('') + '</div>' +
+    '<div class="f"><label>' + (S.settings.earnMode === 'fares' ? 'Full fares (before Uber fee)' : 'Earnings shown in the app') + '</label><div class="pre"><input class="inp bigin" id="f_amount" inputmode="decimal" placeholder="0" value="' + (e.amount || '') + '"><span>' + S.settings.cur + '</span></div></div>' +
+    '<div class="grid2"><div class="f"><label>Tips</label><input class="inp" id="f_tips" inputmode="decimal" placeholder="0" value="' + (e.tips || '') + '"></div>' +
+    '<div class="f"><label>Date</label><input class="inp" id="f_date" type="date" value="' + e.date + '"></div></div>' +
+    '<div class="grid3"><div class="f"><label>Trips</label><input class="inp" id="f_trips" inputmode="numeric" placeholder="0" value="' + (e.trips || '') + '"></div>' +
+    '<div class="f"><label>Hours</label><input class="inp" id="f_hours" inputmode="decimal" placeholder="0" value="' + (e.hours ? fmtN(num(e.hours), 1).replace(/,0$/, '') : '') + '"></div>' +
+    '<div class="f"><label>Km driven</label><input class="inp" id="f_km" inputmode="decimal" placeholder="0" value="' + (e.km || '') + '"></div></div>' +
+    '<details class="more"' + (hasMore ? ' open' : '') + '><summary>+ Bonus and note</summary><div class="grid2" style="margin-top:8px"><div class="f"><label>Bonus / promotions</label><input class="inp" id="f_bonus" inputmode="decimal" placeholder="0" value="' + (e.bonus || '') + '"></div>' +
+    '<div class="f"><label>Note</label><input class="inp" id="f_note" value="' + esc(e.note || '') + '"></div></div></details>' +
+    '<div class="help" style="margin-bottom:12px">Tip: enter one line per day, or one per week from your weekly statement. Trips, hours and km are optional but give you per hour and per km stats.</div>' +
+    '<button class="btn pri block" data-act="saveInc">Save</button>';
+  openSheet(h);
+  if (!e.id) setTimeout(function () { var i = document.getElementById('f_amount'); if (i) i.focus(); }, 280);
+}
+function expenseForm(x, cat) {
+  var e = x || { date: today(), cat: cat || 'fuel' };
+  form = { kind: 'exp', id: e.id || null, cat: e.cat };
+  var h = '<div class="sh-title"><h2>' + (e.id ? 'Edit expense' : 'Add expense') + '</h2>' + (e.id ? '<button class="iconbtn" data-act="delExp" data-id="' + e.id + '" style="color:var(--red)">' + icon('trash') + '</button>' : '') + '</div>' +
+    catChips(form.cat) +
+    '<div class="f"><label>Amount</label><div class="pre"><input class="inp bigin" id="f_amount" inputmode="decimal" placeholder="0" value="' + (e.amount || '') + '"><span>' + S.settings.cur + '</span></div></div>' +
+    '<div id="fuelBox" style="' + (form.cat === 'fuel' ? '' : 'display:none') + '"><div class="grid2"><div class="f"><label>Litres (optional)</label><input class="inp" id="f_liters" inputmode="decimal" placeholder="0" value="' + (e.liters || '') + '"></div>' +
+    '<div class="f"><label>Km on the clock (optional)</label><input class="inp" id="f_odo" inputmode="numeric" placeholder="e.g. 152300" value="' + (e.odo || '') + '"></div></div><div class="help" style="margin:-6px 2px 12px">Fill up to full and enter the km on the clock each time, and the app works out how much fuel your car uses.</div></div>' +
+    '<div class="grid2"><div class="f"><label>Date</label><input class="inp" id="f_date" type="date" value="' + e.date + '"></div>' +
+    '<div class="f"><label>Note</label><input class="inp" id="f_note" value="' + esc(e.note || '') + '"></div></div>' +
+    (e.id ? '' : '<div class="switch"><span class="small">Repeat this cost regularly<div class="tiny mut">Like rent: it will be counted automatically</div></span><button class="tg" id="f_rep" data-act="tgRep"></button></div><div id="repBox" style="display:none">' + repFields({ every: 'week', day: pd(e.date).getDay() }) + '</div>') +
+    '<button class="btn pri block" data-act="saveExp" style="margin-top:6px">Save</button>';
+  openSheet(h);
+}
+function catChips(sel) {
+  var w = [], l = [];
+  Object.keys(CATS).forEach(function (k) { (CATS[k].w ? w : l).push('<button class="chip ' + (sel === k ? 'on' : '') + '" data-cat="' + k + '">' + icon(CATS[k].i) + CATS[k].n + '</button>'); });
+  return '<div class="tiny mut" style="margin:0 2px 4px">Work costs</div><div class="chips">' + w.join('') + '</div><div class="tiny mut" style="margin:0 2px 4px">Living costs</div><div class="chips">' + l.join('') + '</div>';
+}
+function repFields(r) {
+  return '<div class="seg" id="repEvery">' + ['day', 'week', 'month'].map(function (v) { return '<button data-every="' + v + '" class="' + (r.every === v ? 'on' : '') + '">' + { day: 'Daily', week: 'Weekly', month: 'Monthly' }[v] + '</button>'; }).join('') + '</div>' +
+    '<div id="repDayW" style="' + (r.every === 'week' ? '' : 'display:none') + '"><label class="tiny mut">Paid every</label><div class="days" style="margin:5px 0 12px">' + [1, 2, 3, 4, 5, 6, 0].map(function (d) { return '<button data-rday="' + d + '" class="' + (+r.day === d ? 'on' : '') + '">' + WD[d] + '</button>'; }).join('') + '</div></div>' +
+    '<div id="repDayM" class="f" style="' + (r.every === 'month' ? '' : 'display:none') + '"><label>Day of the month</label><input class="inp" id="f_mday" inputmode="numeric" value="' + (r.every === 'month' ? r.day : 1) + '"></div>';
+}
+function recForm(r) {
+  var e = r || { every: 'week', day: 1, cat: 'carrent', start: weekStart(today()) };
+  form = { kind: 'rec', id: e.id || null, cat: e.cat, every: e.every, day: e.day };
+  var h = '<div class="sh-title"><h2>' + (e.id ? 'Edit regular cost' : 'Regular cost') + '</h2>' + (e.id ? '<button class="iconbtn" data-act="delRec" data-id="' + e.id + '" style="color:var(--red)">' + icon('trash') + '</button>' : '') + '</div>' +
+    catChips(form.cat) +
+    '<div class="f"><label>Amount each time</label><div class="pre"><input class="inp bigin" id="f_amount" inputmode="decimal" placeholder="0" value="' + (e.amount || '') + '"><span>' + S.settings.cur + '</span></div></div>' +
+    '<div class="f"><label>Name (optional)</label><input class="inp" id="f_name" placeholder="e.g. Toyota rent" value="' + esc(e.name || '') + '"></div>' +
+    repFields(e) +
+    '<div class="f"><label>Counting from</label><input class="inp" id="f_start" type="date" value="' + (e.start || today()) + '"></div>' +
+    (e.id ? '<div class="switch"><span class="small">Paused<div class="tiny mut">Stops counting it until you turn it back on</div></span><button class="tg ' + (e.paused ? 'on' : '') + '" id="f_paused" data-act="tgPause"></button></div>' : '') +
+    '<button class="btn pri block" data-act="saveRec" style="margin-top:6px">Save</button>';
+  openSheet(h);
+}
+function val(id) { var e = document.getElementById(id); return e ? e.value : ''; }
+function readRep() {
+  var every = form.every || 'week', day = form.day;
+  if (every === 'month') day = Math.max(1, Math.min(31, Math.round(num(val('f_mday'))) || 1));
+  if (every === 'week' && (day === undefined || day === null)) day = 1;
+  return { every: every, day: every === 'day' ? 0 : +day };
+}
+
+function addMenu() {
+  openSheet('<div class="sh-title"><h2>Add</h2></div>' +
+    '<button class="item" style="width:100%;text-align:left" data-act="addInc"><span class="ic g">' + icon('coins') + '</span><span class="mid"><div class="t1">Earnings</div><div class="t2">Money from Uber, Bolt or other apps</div></span></button>' +
+    '<button class="item" style="width:100%;text-align:left" data-act="addFuel"><span class="ic a">' + icon('fuel') + '</span><span class="mid"><div class="t1">Fuel</div><div class="t2">With litres and km for fuel use stats</div></span></button>' +
+    '<button class="item" style="width:100%;text-align:left" data-act="addExp"><span class="ic r">' + icon('wallet') + '</span><span class="mid"><div class="t1">Expense</div><div class="t2">Car wash, repairs, food, anything</div></span></button>' +
+    '<button class="item" style="width:100%;text-align:left" data-act="addRec"><span class="ic b">' + icon('repeat') + '</span><span class="mid"><div class="t1">Regular cost</div><div class="t2">Car rent, room rent, phone: counted automatically</div></span></button>');
+}
+
+/* quick setup */
+var setupD = null;
+function setupSheet() {
+  var st = S.settings;
+  function rec(cat) { for (var i = 0; i < S.recurring.length; i++) if (S.recurring[i].cat === cat && S.recurring[i].auto) return S.recurring[i]; return null; }
+  var car = rec('carrent'), room = rec('rent'), pf = rec('partner');
+  setupD = { wd: st.workDays.slice() };
+  openSheet('<div class="sh-title"><h2>Quick setup</h2></div><div class="small mut" style="margin-bottom:14px">Fill what applies to you. Leave the rest empty. You can change it later in Settings.</div>' +
+    '<div class="grid2"><div class="f"><label>Partner fee % of earnings</label><input class="inp" id="s_pp" inputmode="decimal" placeholder="0" value="' + (num(st.partnerPct) || '') + '"></div>' +
+    '<div class="f"><label>Fixed partner fee per week</label><input class="inp" id="s_pf" inputmode="decimal" placeholder="0" value="' + (pf ? pf.amount : '') + '"></div></div>' +
+    '<div class="grid2"><div class="f"><label>Car rent per week</label><input class="inp" id="s_car" inputmode="decimal" placeholder="0 if own car" value="' + (car ? car.amount : '') + '"></div>' +
+    '<div class="f"><label>Room / flat rent per month</label><input class="inp" id="s_room" inputmode="decimal" placeholder="0" value="' + (room ? room.amount : '') + '"></div></div>' +
+    '<div class="grid2"><div class="f"><label>Tax / ZUS to set aside %</label><input class="inp" id="s_tax" inputmode="decimal" placeholder="e.g. 8.5" value="' + (num(st.taxPct) || '') + '"></div>' +
+    '<div class="f"><label>Monthly goal (net)</label><input class="inp" id="s_goal" inputmode="decimal" placeholder="e.g. 5000" value="' + (num(st.goalMonth) || '') + '"></div></div>' +
+    '<div class="f"><label>Days you usually drive</label><div class="days" id="wdPick">' + [1, 2, 3, 4, 5, 6, 0].map(function (d) { return '<button data-wd="' + d + '" class="' + (st.workDays.indexOf(d) >= 0 ? 'on' : '') + '">' + WD[d] + '</button>'; }).join('') + '</div></div>' +
+    '<div class="f"><label>Currency</label><div class="chips" id="curPick">' + ['zł', '€', '£', '$', 'AED'].map(function (c) { return '<button class="chip ' + (st.cur === c ? 'on' : '') + '" data-scur="' + c + '">' + c + '</button>'; }).join('') + '</div></div>' +
+    '<div class="help" style="margin-bottom:12px">Car rent is counted every Monday and room rent on the 1st. You can change the days under History, Regular.</div>' +
+    '<button class="btn pri block" data-act="saveSetup">Save</button>');
+}
+function saveSetup() {
+  var st = S.settings;
+  st.partnerPct = num(val('s_pp')); st.taxPct = num(val('s_tax')); st.goalMonth = num(val('s_goal'));
+  var wd = []; var b = document.querySelectorAll('#wdPick button.on'); for (var i = 0; i < b.length; i++) wd.push(+b[i].getAttribute('data-wd'));
+  if (wd.length) st.workDays = wd;
+  var cb = document.querySelector('#curPick .chip.on'); if (cb) st.cur = cb.getAttribute('data-scur');
+  function upsert(cat, amount, every, day, name) {
+    var r = null; for (var i = 0; i < S.recurring.length; i++) if (S.recurring[i].cat === cat && S.recurring[i].auto) r = S.recurring[i];
+    if (!amount) { if (r) S.recurring.splice(S.recurring.indexOf(r), 1); return; }
+    if (!r) { r = { id: uid(), cat: cat, auto: true, every: every, day: day, name: name, start: every === 'month' ? monthStart(today()) : weekStart(today()) }; S.recurring.push(r); }
+    r.amount = amount;
+  }
+  upsert('partner', num(val('s_pf')), 'week', 1, 'Partner fee');
+  upsert('carrent', num(val('s_car')), 'week', 1, 'Car rent');
+  upsert('rent', num(val('s_room')), 'month', 1, 'Room rent');
+  st.setup = true; save(); closeSheet(); render(); toast('Saved');
+}
+
+/* ---------- actions ---------- */
+document.addEventListener('click', function (ev) {
+  var el = ev.target.closest('[data-act],[data-tab],[data-set],[data-hist],[data-per],[data-plat],[data-cat],[data-every],[data-rday],[data-wd],[data-scur]');
+  if (!el) return;
+  var a = el.getAttribute('data-act');
+  if (el.hasAttribute('data-tab')) { if (sheetOpen) closeSheet(); go(el.getAttribute('data-tab')); return; }
+  if (el.hasAttribute('data-set')) { editSetting(el.getAttribute('data-set')); return; }
+  if (el.hasAttribute('data-hist')) { ui.hist = el.getAttribute('data-hist'); ui.histN = 40; render(); return; }
+  if (el.hasAttribute('data-per')) { ui.per = el.getAttribute('data-per'); ui.off = 0; render(); return; }
+  if (el.hasAttribute('data-plat')) { form.platform = el.getAttribute('data-plat'); swapOn(el, '[data-plat]'); return; }
+  if (el.hasAttribute('data-cat')) { form.cat = el.getAttribute('data-cat'); swapOn(el, '[data-cat]'); var fb = document.getElementById('fuelBox'); if (fb) fb.style.display = form.cat === 'fuel' ? '' : 'none'; return; }
+  if (el.hasAttribute('data-every')) { form.every = el.getAttribute('data-every'); swapOn(el, '[data-every]'); document.getElementById('repDayW').style.display = form.every === 'week' ? '' : 'none'; document.getElementById('repDayM').style.display = form.every === 'month' ? '' : 'none'; if (form.every === 'week' && (form.day === undefined || form.day > 6)) form.day = 1; return; }
+  if (el.hasAttribute('data-rday')) { form.day = +el.getAttribute('data-rday'); swapOn(el, '[data-rday]'); return; }
+  if (el.hasAttribute('data-wd')) { el.classList.toggle('on'); return; }
+  if (el.hasAttribute('data-scur')) { swapOn(el, '[data-scur]'); return; }
+  var id = el.getAttribute('data-id');
+  switch (a) {
+    case 'add': addMenu(); break;
+    case 'addInc': incomeForm(); break;
+    case 'addFuel': expenseForm(null, 'fuel'); break;
+    case 'addExp': expenseForm(null, 'food'); break;
+    case 'addRec': recForm(); break;
+    case 'recList': go('history'); ui.hist = 'rec'; render(); break;
+    case 'editInc': incomeForm(find(S.income, id)); break;
+    case 'editExp': expenseForm(find(S.expenses, id)); break;
+    case 'editRec': recForm(find(S.recurring, id)); break;
+    case 'settings': go('settings'); break;
+    case 'setup': setupSheet(); break;
+    case 'saveSetup': saveSetup(); break;
+    case 'more': ui.histN += 60; render(); break;
+    case 'prev': ui.off--; render(); break;
+    case 'next': if (ui.off < 0) { ui.off++; render(); } break;
+    case 'setGoal': editSetting('goalMonth'); break;
+    case 'theme': S.settings.theme = S.settings.theme === 'light' ? 'dark' : 'light'; save(); render(); break;
+    case 'remind': S.settings.remind = !S.settings.remind; save(); syncReminder(); render(); break;
+    case 'tgRep': el.classList.toggle('on'); document.getElementById('repBox').style.display = el.classList.contains('on') ? '' : 'none'; if (!form.every) { form.every = 'week'; } if (form.day === undefined) form.day = pd(val('f_date') || today()).getDay(); break;
+    case 'tgPause': el.classList.toggle('on'); break;
+    case 'saveInc': saveInc(); break;
+    case 'saveExp': saveExp(); break;
+    case 'saveRec': saveRec(); break;
+    case 'delInc': if (confirm('Delete these earnings?')) { del(S.income, id); done('Deleted'); } break;
+    case 'delExp': if (confirm('Delete this expense?')) { del(S.expenses, id); done('Deleted'); } break;
+    case 'delRec': if (confirm('Delete this regular cost? Past months will no longer include it.')) { del(S.recurring, id); done('Deleted'); } break;
+    case 'shiftStart': S.shift = { start: Date.now() }; save(); render(); toast('Shift started. Drive safe.'); break;
+    case 'shiftStop': stopShift(); break;
+    case 'saveSet': saveSet(el.getAttribute('data-k')); break;
+    case 'saveWd': { var wd = []; var bs = document.querySelectorAll('#wdPick button.on'); for (var i = 0; i < bs.length; i++) wd.push(+bs[i].getAttribute('data-wd')); if (!wd.length) { toast('Pick at least one day'); break; } S.settings.workDays = wd; save(); closeSheet(); render(); break; }
+    case 'pickCur': S.settings.cur = el.getAttribute('data-v'); save(); closeSheet(); render(); break;
+    case 'pickChoice': S.settings[el.getAttribute('data-k')] = el.getAttribute('data-v'); save(); closeSheet(); render(); break;
+    case 'backup': backup(); break;
+    case 'restore': document.getElementById('fileIn').click(); break;
+    case 'csv': exportCsv(); break;
+    case 'wipe': wipe(); break;
+    case 'update': if (NATIVE && NATIVE.checkUpdate) { NATIVE.checkUpdate(true); toast('Checking…'); } break;
+    case 'upGo': if (NATIVE) NATIVE.updateAction('download'); break;
+    case 'upLater': if (NATIVE) NATIVE.updateAction('later'); closeSheet(); break;
+    case 'upPerm': if (NATIVE) NATIVE.updateAction('permission'); break;
+    case 'close': closeSheet(); break;
+  }
+});
+document.addEventListener('input', function (ev) {
+  var k = ev.target.getAttribute('data-calc');
+  if (k) { calc[k] = ev.target.value; var o = document.getElementById('calcOut'); if (o) o.innerHTML = calcOut(); }
+});
+document.addEventListener('change', function (ev) {
+  if (ev.target.id === 'fileIn' && ev.target.files && ev.target.files[0]) restoreFile(ev.target.files[0]);
+});
+function swapOn(el, sel) { var all = el.parentNode.querySelectorAll(sel); for (var i = 0; i < all.length; i++) all[i].classList.remove('on'); el.classList.add('on'); }
+function find(arr, id) { for (var i = 0; i < arr.length; i++) if (arr[i].id === id) return arr[i]; return null; }
+function del(arr, id) { for (var i = 0; i < arr.length; i++) if (arr[i].id === id) { arr.splice(i, 1); return; } }
+function done(msg) { save(); closeSheet(); render(); toast(msg); vibrate(); }
+
+function saveInc() {
+  var amount = num(val('f_amount')), tips = num(val('f_tips')), bonus = num(val('f_bonus'));
+  if (!amount && !tips && !bonus) { toast('Enter the amount'); return; }
+  var x = form.id ? find(S.income, form.id) : { id: uid(), ts: Date.now() };
+  x.platform = form.platform; x.amount = amount; x.tips = tips; x.bonus = bonus;
+  x.date = val('f_date') || today(); x.trips = num(val('f_trips')); x.hours = num(val('f_hours')); x.km = num(val('f_km')); x.note = val('f_note').trim();
+  if (!form.id) S.income.push(x);
+  S.lastPlatform = form.platform;
+  done(form.id ? 'Updated' : 'Earnings saved');
+}
+function saveExp() {
+  var amount = num(val('f_amount'));
+  if (!amount) { toast('Enter the amount'); return; }
+  var rep = document.getElementById('f_rep');
+  if (rep && rep.classList.contains('on')) {
+    var rr = readRep();
+    S.recurring.push({ id: uid(), cat: form.cat, amount: amount, name: val('f_note').trim(), every: rr.every, day: rr.day, start: val('f_date') || today() });
+    done('Regular cost added');
+    return;
+  }
+  var x = form.id ? find(S.expenses, form.id) : { id: uid(), ts: Date.now() };
+  x.cat = form.cat; x.amount = amount; x.date = val('f_date') || today(); x.note = val('f_note').trim();
+  if (form.cat === 'fuel') { x.liters = num(val('f_liters')); x.odo = num(val('f_odo')); } else { delete x.liters; delete x.odo; }
+  if (!form.id) S.expenses.push(x);
+  done(form.id ? 'Updated' : 'Expense saved');
+}
+function saveRec() {
+  var amount = num(val('f_amount'));
+  if (!amount) { toast('Enter the amount'); return; }
+  var rr = readRep();
+  var x = form.id ? find(S.recurring, form.id) : { id: uid() };
+  x.cat = form.cat; x.amount = amount; x.name = val('f_name').trim(); x.every = rr.every; x.day = rr.day; x.start = val('f_start') || today();
+  var p = document.getElementById('f_paused'); if (p) x.paused = p.classList.contains('on');
+  if (!form.id) S.recurring.push(x);
+  done(form.id ? 'Updated' : 'Regular cost added');
+}
+function saveSet(k) {
+  var v = val('sv');
+  if (k === 'remindTime') { S.settings.remindTime = v || '22:00'; save(); syncReminder(); }
+  else {
+    var n = num(v);
+    if (k === 'avgDays') n = Math.max(3, Math.min(90, Math.round(n) || 14));
+    if ((k === 'partnerPct' || k === 'taxPct' || k === 'uberPct') && (n < 0 || n > 90)) { toast('Enter a % between 0 and 90'); return; }
+    S.settings[k] = n; save();
+  }
+  closeSheet(); render(); toast('Saved');
+}
+function stopShift() {
+  var h = (Date.now() - S.shift.start) / 36e5, d = ds(new Date(S.shift.start));
+  S.shift = null; save(); render();
+  var ex = null; S.income.forEach(function (x) { if (x.date === d && !num(x.hours)) ex = x; });
+  incomeForm(ex || { date: d, platform: S.lastPlatform || 'Uber' });
+  document.getElementById('f_hours').value = fmtN(Math.round(h * 10) / 10, 1).replace(/,0$/, '');
+  toast('Shift: ' + hrs(h) + '. Now enter what you earned.');
+}
+
+/* backup and export */
+function saveFile(name, mime, text) {
+  if (NATIVE && NATIVE.saveFile) { NATIVE.saveFile(name, mime, text); return; }
+  var blob = new Blob([text], { type: mime }), a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
+  setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+window.dbSaved = function (ok) {
+  if (ok && window._pendingBackup) { S.settings.lastBackup = today(); save(); if (tab === 'settings') render(); }
+  window._pendingBackup = false;
+  toast(ok ? 'Saved' : 'Not saved');
+};
+function backup() {
+  window._pendingBackup = true;
+  saveFile('DriveBook-backup-' + today() + '.json', 'application/json', JSON.stringify({ app: 'DriveBook', exported: new Date().toISOString(), data: S }, null, 1));
+  if (!NATIVE) { S.settings.lastBackup = today(); save(); render(); }
+}
+function restoreFile(f) {
+  var r = new FileReader();
+  r.onload = function () {
+    try {
+      var j = JSON.parse(r.result), d = j && j.data ? j.data : j;
+      if (!d || !Array.isArray(d.income) || !Array.isArray(d.expenses)) throw new Error('bad');
+      if (!confirm('Replace everything on this phone with this backup? (' + d.income.length + ' earnings, ' + d.expenses.length + ' expenses)')) return;
+      S = merge(d); S.settings.setup = true; save(); go('home'); render(); toast('Backup restored');
+    } catch (e) { toast('That file is not a DriveBook backup'); }
+  };
+  r.readAsText(f);
+}
+function exportCsv() {
+  var rows = [['Date', 'Type', 'App / Category', 'Amount', 'Tips', 'Bonus', 'Trips', 'Hours', 'Km', 'Litres', 'Km on clock', 'Note']];
+  entries().slice().reverse().forEach(function (e) {
+    var x = e.d;
+    if (e.k === 'inc') rows.push([x.date, 'Earnings', x.platform || 'Uber', num(x.amount), num(x.tips), num(x.bonus), num(x.trips), num(x.hours), num(x.km), '', '', x.note || '']);
+    else rows.push([x.date, CATS[x.cat] && CATS[x.cat].w ? 'Work cost' : 'Living cost', (CATS[x.cat] || CATS.other).n, -num(x.amount), '', '', '', '', '', num(x.liters) || '', num(x.odo) || '', x.note || '']);
+  });
+  var csv = '﻿' + rows.map(function (r) { return r.map(function (c) { c = String(c).replace('.', ','); return /[;"\n]/.test(c) ? '"' + c.replace(/"/g, '""') + '"' : c; }).join(';'); }).join('\r\n');
+  saveFile('DriveBook-' + today() + '.csv', 'text/csv', csv);
+}
+function wipe() {
+  if (!confirm('Delete ALL your data on this phone? This cannot be undone. Save a backup first if unsure.')) return;
+  if (!confirm('Are you sure? Everything will be deleted.')) return;
+  S = merge(null); save(); go('home'); render(); toast('All data deleted');
+}
+
+/* ---------- Android extras ---------- */
+function syncReminder() {
+  if (!NATIVE || !NATIVE.setReminder) return;
+  var p = (S.settings.remindTime || '22:00').split(':');
+  try { NATIVE.setReminder(!!S.settings.remind, +p[0], +p[1]); } catch (e) { }
+}
+function pushWidget() {
+  if (!NATIVE || !NATIVE.widget) return;
+  try {
+    var t = today(), d = sum(t, t), w = sum(weekStart(t), t), m = sum(monthStart(t), t), pm = project(monthStart(t), monthEnd(t));
+    NATIVE.widget(JSON.stringify({ today: money0(d.gross), week: money0(w.net), month: money0(m.net), est: pm ? money0(pm.net) : '-', shift: S.shift ? S.shift.start : 0 }));
+  } catch (e) { }
+}
+window.dbOpen = function (what) {
+  if (sheetOpen) closeSheet();
+  if (what === 'addInc') setTimeout(incomeForm, 50);
+  else if (what === 'addFuel') setTimeout(function () { expenseForm(null, 'fuel'); }, 50);
+  else if (what === 'shift') { if (!S.shift) { S.shift = { start: Date.now() }; save(); } go('home'); render(); }
+  else go('home');
+};
+window.dbUpdate = function (o) {
+  var s = o.state, h = '';
+  if (s === 'checking') return;
+  if (s === 'uptodate') { toast('You have the latest version (' + o.version + ')'); return; }
+  if (s === 'failed') { toast(o.message || 'Update failed'); return; }
+  if (s === 'available') h = '<div class="sh-title"><h2>Update available</h2></div><p>DriveBook ' + esc(o.version) + ' is ready.' + (o.size ? ' Size ' + (o.size / 1048576).toFixed(1) + ' MB.' : '') + '</p>' + (o.notes ? '<div class="note">' + esc(o.notes) + '</div>' : '') + '<p class="small mut">Your data stays as it is.</p><div class="grid2"><button class="btn" data-act="upLater">Later</button><button class="btn pri" data-act="upGo">Update</button></div>';
+  else if (s === 'downloading') { var b = document.getElementById('upBar'); if (b) { b.style.width = Math.round(o.progress * 100) + '%'; return; } h = '<div class="sh-title"><h2>Downloading…</h2></div><div class="bar"><div id="upBar" style="width:' + Math.round(o.progress * 100) + '%"></div></div>'; }
+  else if (s === 'permission') h = '<div class="sh-title"><h2>One more step</h2></div><p>Android needs your OK to let DriveBook install its own updates. Tap below, switch on <b>Allow from this source</b>, then come back.</p><button class="btn pri block" data-act="upPerm">Open settings</button>';
+  else if (s === 'installing') h = '<div class="sh-title"><h2>Installing…</h2></div><p class="small mut">Tap Update if Android asks.</p>';
+  else if (s === 'done') { closeSheet(); return; }
+  if (h) openSheet(h);
+};
+
+/* ---------- start ---------- */
+load();
+render();
+syncReminder();
+if (!S.settings.setup && !S.income.length) setTimeout(setupSheet, 400);
+setInterval(function () { var e = document.getElementById('shiftT'); if (e && S.shift) e.textContent = hrs((Date.now() - S.shift.start) / 36e5); }, 20000);
+document.addEventListener('visibilitychange', function () { if (!document.hidden) { load(); if (!sheetOpen) render(); } });
+function afterRender() { }

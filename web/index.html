@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0E1116">
+<title>DriveBook</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <main id="view"></main>
+  <nav id="dock">
+    <button data-tab="home"><i data-ic="home"></i><span>Home</span></button>
+    <button data-tab="history"><i data-ic="list"></i><span>History</span></button>
+    <button data-act="add" class="addbtn" aria-label="Add"><i data-ic="plus"></i></button>
+    <button data-tab="stats"><i data-ic="chart"></i><span>Stats</span></button>
+    <button data-tab="plan"><i data-ic="target"></i><span>Plan</span></button>
+  </nav>
+</div>
+<div id="sheetwrap"><div id="scrim"></div><div id="sheet"></div></div>
+<div id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>
