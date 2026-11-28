@@ -58,7 +58,7 @@ object Reminder {
 
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) { Reminder.schedule(ctx); return }
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) { Reminder.schedule(ctx); LimitAlerts.schedule(ctx); return }
         Reminder.show(ctx)
         Reminder.schedule(ctx)
     }

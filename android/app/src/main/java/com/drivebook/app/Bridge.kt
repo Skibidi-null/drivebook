@@ -24,6 +24,9 @@ class Bridge(private val act: MainActivity) {
         if (on) act.askNotifications()
     }
 
+    @JavascriptInterface fun setAlerts(json: String) = LimitAlerts.save(ctx, json)
+    @JavascriptInterface fun askNotifications() = act.askNotifications()
+
     @JavascriptInterface fun widget(json: String) {
         ctx.getSharedPreferences("widget", Context.MODE_PRIVATE).edit().putString("data", json).apply()
         SummaryWidget.refresh(ctx)

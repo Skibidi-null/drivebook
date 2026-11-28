@@ -1,7 +1,7 @@
 'use strict';
 /* DriveBook: simple earnings and costs tracker for ride-hailing drivers.
    All data lives on the phone (localStorage, mirrored to the Android app). */
-var VERSION = '1.0';
+var VERSION = '1.1';
 var KEY = 'drivebook.v1';
 var NATIVE = window.DBNative || null;
 
@@ -120,7 +120,7 @@ var DEFAULTS = {
     cur: 'zł', earnMode: 'net', uberPct: 25, partnerPct: 0, taxPct: 0, workDays: [1, 2, 3, 4, 5, 6],
     goalMonth: 0, avgDays: 14, theme: 'dark', remind: false, remindTime: '22:00', setup: false, lastBackup: ''
   },
-  income: [], expenses: [], recurring: [], shift: null
+  income: [], expenses: [], recurring: [], sessions: []
 };
 var S;
 function clone(o) { return JSON.parse(JSON.stringify(o)); }
@@ -138,7 +138,9 @@ function merge(d) {
     for (var k in d) if (k !== 'settings') o[k] = d[k];
     if (d.settings) for (var s in d.settings) o.settings[s] = d.settings[s];
   }
-  ['income', 'expenses', 'recurring'].forEach(function (k) { if (!Array.isArray(o[k])) o[k] = []; });
+  ['income', 'expenses', 'recurring', 'sessions'].forEach(function (k) { if (!Array.isArray(o[k])) o[k] = []; });
+  if (o.shift && o.shift.start) { o.sessions.push({ id: uid(), start: o.shift.start, end: null }); }
+  delete o.shift;
   return o;
 }
 function save() {
@@ -146,6 +148,7 @@ function save() {
   try { localStorage.setItem(KEY, j); } catch (e) { }
   if (NATIVE && NATIVE.mirror) { try { NATIVE.mirror(j); } catch (e) { } }
   pushWidget();
+  pushAlerts();
 }
 
 /* ---------- money maths ---------- */
@@ -343,21 +346,16 @@ function vHome() {
 
   if (!S.settings.setup) h += '<div class="note">New here? <b data-act="setup" style="color:var(--blue)">Set up in 1 minute</b> so the net amounts are right (partner fee, tax, rent).</div>';
 
-  /* shift timer */
-  if (S.shift) {
-    h += '<div class="card shift"><div><div class="small mut"><span class="dot"></span>Shift running since ' + new Date(S.shift.start).toTimeString().slice(0, 5) + '</div>' +
-      '<div class="t" id="shiftT">' + hrs((Date.now() - S.shift.start) / 36e5) + '</div></div>' +
-      '<button class="btn danger" data-act="shiftStop">' + icon('stop') + 'End shift</button></div>';
-  }
-
   /* today */
   h += '<div class="card hero"><div class="row"><span class="lbl">Today you earned</span>' +
-    (S.shift ? '' : '<button class="btn sm" data-act="shiftStart">' + icon('play') + 'Start shift</button>') + '</div>' +
+    '</div>' +
     '<div class="big green">' + money(d.gross) + '</div>' +
     '<div class="grid3" style="margin-top:10px">' +
     mini('Net today', money(d.net), d.net < 0 ? 'neg' : '') +
     mini('Costs today', money(d.work + d.livingVar)) +
     mini('Per hour', d.hours ? money(d.gross / d.hours, 0) : '-') + '</div></div>';
+
+  h += limitCard();
 
   /* quick add */
   h += '<div class="quick">' +
@@ -858,8 +856,14 @@ document.addEventListener('click', function (ev) {
     case 'delInc': if (confirm('Delete these earnings?')) { del(S.income, id); done('Deleted'); } break;
     case 'delExp': if (confirm('Delete this expense?')) { del(S.expenses, id); done('Deleted'); } break;
     case 'delRec': if (confirm('Delete this regular cost? Past months will no longer include it.')) { del(S.recurring, id); done('Deleted'); } break;
-    case 'shiftStart': S.shift = { start: Date.now() }; save(); render(); toast('Shift started. Drive safe.'); break;
-    case 'shiftStop': stopShift(); break;
+    case 'goOnline': goOnline(); break;
+    case 'goBreak': closeSession(); toast('On break. Breaks do not count as driving.'); break;
+    case 'endShift': endShift(); break;
+    case 'hoursLog': hoursLog(); break;
+    case 'editSes': sesForm(find(S.sessions, id)); break;
+    case 'addSes': sesForm(null); break;
+    case 'saveSes': saveSes(); break;
+    case 'delSes': if (confirm('Delete this driving time?')) { del(S.sessions, id); done('Deleted'); } break;
     case 'saveSet': saveSet(el.getAttribute('data-k')); break;
     case 'saveWd': { var wd = []; var bs = document.querySelectorAll('#wdPick button.on'); for (var i = 0; i < bs.length; i++) wd.push(+bs[i].getAttribute('data-wd')); if (!wd.length) { toast('Pick at least one day'); break; } S.settings.workDays = wd; save(); closeSheet(); render(); break; }
     case 'pickCur': S.settings.cur = el.getAttribute('data-v'); save(); closeSheet(); render(); break;
@@ -934,13 +938,103 @@ function saveSet(k) {
   }
   closeSheet(); render(); toast('Saved');
 }
-function stopShift() {
-  var h = (Date.now() - S.shift.start) / 36e5, d = ds(new Date(S.shift.start));
-  S.shift = null; save(); render();
+/* ---------- Uber 12-hour limit: 12 h driving, then 6 h offline in one go resets it ---------- */
+var LIMIT = 12 * 36e5, REST = 6 * 36e5;
+function sessions() { return S.sessions.slice().sort(function (a, b) { return a.start - b.start; }); }
+function isOnline() { var ss = sessions(); return ss.length > 0 && !ss[ss.length - 1].end; }
+function limitState(now) {
+  now = now || Date.now();
+  var ss = sessions(), online = ss.length > 0 && !ss[ss.length - 1].end;
+  var used = 0, blockStart = null, inBlock = [];
+  for (var i = ss.length - 1; i >= 0; i--) {
+    var x = ss[i], e = x.end || now;
+    var gapAfter = i === ss.length - 1 ? (online ? 0 : now - e) : ss[i + 1].start - e;
+    if (gapAfter >= REST) break;
+    used += Math.max(0, Math.min(e, now) - x.start); blockStart = x.start; inBlock.unshift(x);
+  }
+  var last = ss[ss.length - 1];
+  var r = { online: online, used: used, left: Math.max(0, LIMIT - used), over: used >= LIMIT, blockStart: blockStart, sessions: inBlock, now: now };
+  if (online) { r.since = last.start; r.limitAt = now + r.left; }
+  else if (used > 0) { r.offSince = last.end; r.resetAt = last.end + REST; r.restLeft = r.resetAt - now; }
+  return r;
+}
+function hm(ms) { return hrs(Math.max(0, ms) / 36e5); }
+function clock(ts) { var d = new Date(ts), s = pad(d.getHours()) + ':' + pad(d.getMinutes()); return ds(d) !== today() ? WD[d.getDay()] + ' ' + s : s; }
+function limitCard() {
+  var L = limitState(), low = L.left < 36e5, tone = L.over ? 'neg' : low && L.used > 0 ? 'amb' : 'pos', msg;
+  if (L.online && L.over) msg = '<b class="neg">12 hours reached. Go offline now.</b> After 6 hours offline in one go you get a fresh 12 hours.';
+  else if (L.online) msg = '<span class="dot"></span>Online since ' + clock(L.since) + '. If you keep driving you reach 12 hours at <b>' + clock(L.limitAt) + '</b>.';
+  else if (L.used > 0 && L.over) msg = 'Limit reached. Resting for ' + hm(L.now - L.offSince) + '. You can drive again at <b>' + clock(L.resetAt) + '</b>.';
+  else if (L.used > 0) msg = 'Offline for ' + hm(L.now - L.offSince) + '. Stay offline until <b>' + clock(L.resetAt) + '</b> (' + hm(L.restLeft) + ' more) and your 12 hours reset. Shorter breaks do not reset.';
+  else msg = 'Fresh 12 hours available. Tap Go online when you start driving.';
+  return '<div class="card" id="limitCard"><h3>Driving hours <small class="mut">12 h limit · 6 h rest resets</small></h3>' +
+    '<div class="row" style="align-items:flex-end"><div><div class="big ' + tone + '" style="font-size:30px">' + hm(L.left) + '</div><div class="small mut">left to drive</div></div>' +
+    '<div style="text-align:right"><div style="font-size:18px;font-weight:600">' + hm(L.used) + '</div><div class="small mut">driven</div></div></div>' +
+    '<div class="bar' + (low && !L.over ? ' amber' : '') + '"><div style="width:' + pct(L.used, LIMIT) + '%;' + (L.over ? 'background:var(--red)' : '') + '"></div></div>' +
+    '<div class="small" style="margin:6px 0 12px">' + msg + '</div><div class="grid2">' +
+    (L.online ? '<button class="btn" data-act="goBreak">' + icon('clock') + 'Break</button><button class="btn danger" data-act="endShift">' + icon('stop') + 'End shift</button>'
+      : '<button class="btn' + (L.over ? '' : ' pri') + '" data-act="goOnline">' + icon('play') + (L.used > 0 ? 'Back online' : 'Go online') + '</button><button class="btn" data-act="hoursLog">' + icon('list') + 'Edit times</button>') +
+    '</div>' + (L.online ? '<button class="small" data-act="hoursLog" style="color:var(--blue);margin-top:10px">Edit times</button>' : '') + '</div>';
+}
+function goOnline() {
+  if (isOnline()) return;
+  var cut = Date.now() - 60 * 864e5;
+  S.sessions = S.sessions.filter(function (x) { return !x.end || x.end > cut; });
+  var L = limitState();
+  S.sessions.push({ id: uid(), start: Date.now(), end: null });
+  save(); render(); vibrate();
+  toast(L.over ? 'Careful: your 12 hours are used up.' : 'Online. ' + hm(L.left) + ' left to drive.');
+  if (NATIVE && NATIVE.askNotifications) { try { NATIVE.askNotifications(); } catch (e) { } }
+}
+function closeSession() { var now = Date.now(); S.sessions.forEach(function (x) { if (!x.end) x.end = now; }); save(); render(); }
+function endShift() {
+  var L = limitState();
+  closeSession();
+  var d = ds(new Date(L.blockStart || Date.now()));
   var ex = null; S.income.forEach(function (x) { if (x.date === d && !num(x.hours)) ex = x; });
   incomeForm(ex || { date: d, platform: S.lastPlatform || 'Uber' });
-  document.getElementById('f_hours').value = fmtN(Math.round(h * 10) / 10, 1).replace(/,0$/, '');
-  toast('Shift: ' + hrs(h) + '. Now enter what you earned.');
+  document.getElementById('f_hours').value = fmtN(Math.round(L.used / 36e5 * 10) / 10, 1).replace(/,0$/, '');
+  toast('Shift: ' + hm(L.used) + ' driving. Now enter what you earned.');
+}
+function hoursLog() {
+  var L = limitState(), ss = sessions().reverse().slice(0, 20);
+  var h = '<div class="sh-title"><h2>Driving times</h2></div><div class="small mut" style="margin-bottom:10px">Forgot to tap Go online or Break? Fix the times here. Counted now: ' + hm(L.used) + ' of 12 h.</div>';
+  if (!ss.length) h += '<div class="empty">No driving times yet.</div>';
+  ss.forEach(function (x) {
+    h += '<button class="item" style="width:100%;text-align:left" data-act="editSes" data-id="' + x.id + '"><span class="ic g">' + icon('clock') + '</span><span class="mid"><div class="t1">' + clock(x.start) + ' - ' + (x.end ? clock(x.end) : 'now') + '</div><div class="t2">' + fmtDate(ds(new Date(x.start))) + (L.sessions.indexOf(x) >= 0 ? ' · counts in your 12 h now' : '') + '</div></span><span class="amt">' + hm((x.end || Date.now()) - x.start) + '</span></button>';
+  });
+  openSheet(h + '<button class="btn pri block" data-act="addSes" style="margin-top:8px">' + icon('plus') + 'Add driving time</button>');
+}
+function toLocalInput(ts) { var d = new Date(ts); return ds(d) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+function fromLocalInput(v) { if (!v) return null; var p = v.split('T'), d = pd(p[0]), t = (p[1] || '0:0').split(':'); d.setHours(+t[0], +t[1], 0, 0); return d.getTime(); }
+function sesForm(x) {
+  form = { kind: 'ses', id: x ? x.id : null };
+  var a = x ? x.start : Date.now() - 36e5, b = x ? x.end : Date.now();
+  openSheet('<div class="sh-title"><h2>' + (x ? 'Edit driving time' : 'Add driving time') + '</h2>' + (x ? '<button class="iconbtn" data-act="delSes" data-id="' + x.id + '" style="color:var(--red)">' + icon('trash') + '</button>' : '') + '</div>' +
+    '<div class="f"><label>Went online</label><input class="inp" id="f_s" type="datetime-local" value="' + toLocalInput(a) + '"></div>' +
+    '<div class="f"><label>Went offline' + (x && !x.end ? ' (leave empty if still online)' : '') + '</label><input class="inp" id="f_e" type="datetime-local" value="' + (b ? toLocalInput(b) : '') + '"></div>' +
+    '<button class="btn pri block" data-act="saveSes">Save</button>');
+}
+function saveSes() {
+  var a = fromLocalInput(val('f_s')), b = fromLocalInput(val('f_e')), x = form.id ? find(S.sessions, form.id) : null;
+  if (!a) { toast('Enter when you went online'); return; }
+  if (!b && !(x && !x.end)) { toast('Enter when you went offline'); return; }
+  if (b && b <= a) { toast('Offline time must be after online time'); return; }
+  if (b && b - a > 20 * 36e5) { toast('That is over 20 hours. Check the times.'); return; }
+  if (a > Date.now() + 6e4 || (b && b > Date.now() + 6e4)) { toast('Times cannot be in the future'); return; }
+  if (!x) { x = { id: uid() }; S.sessions.push(x); }
+  x.start = a; x.end = b || null;
+  done('Saved');
+}
+function pushAlerts() {
+  if (!NATIVE || !NATIVE.setAlerts) return;
+  var L = limitState(), out = [];
+  if (L.online) {
+    if (L.left > 36e5) out.push({ at: L.limitAt - 36e5, title: '1 hour of driving left', body: 'You reach the 12 hour limit at ' + clock(L.limitAt) + '.' });
+    if (L.left > 18e5) out.push({ at: L.limitAt - 18e5, title: '30 minutes of driving left', body: 'Plan your last trip. The 12 hour limit is at ' + clock(L.limitAt) + '.' });
+    if (L.left > 0) out.push({ at: L.limitAt, title: '12 hours reached', body: 'Go offline now. After 6 hours offline in one go you get a fresh 12 hours.' });
+  } else if (L.used > 0 && L.resetAt > Date.now()) out.push({ at: L.resetAt, title: 'Rest complete', body: 'Your 12 driving hours have reset. You can go online again.' });
+  try { NATIVE.setAlerts(JSON.stringify(out)); } catch (e) { }
 }
 
 /* backup and export */
@@ -998,14 +1092,14 @@ function pushWidget() {
   if (!NATIVE || !NATIVE.widget) return;
   try {
     var t = today(), d = sum(t, t), w = sum(weekStart(t), t), m = sum(monthStart(t), t), pm = project(monthStart(t), monthEnd(t));
-    NATIVE.widget(JSON.stringify({ today: money0(d.gross), week: money0(w.net), month: money0(m.net), est: pm ? money0(pm.net) : '-', shift: S.shift ? S.shift.start : 0 }));
+    NATIVE.widget(JSON.stringify({ today: money0(d.gross), week: money0(w.net), month: money0(m.net), est: pm ? money0(pm.net) : '-' }));
   } catch (e) { }
 }
 window.dbOpen = function (what) {
   if (sheetOpen) closeSheet();
   if (what === 'addInc') setTimeout(incomeForm, 50);
   else if (what === 'addFuel') setTimeout(function () { expenseForm(null, 'fuel'); }, 50);
-  else if (what === 'shift') { if (!S.shift) { S.shift = { start: Date.now() }; save(); } go('home'); render(); }
+  else if (what === 'shift') { go('home'); goOnline(); }
   else go('home');
 };
 window.dbUpdate = function (o) {
@@ -1026,6 +1120,9 @@ load();
 render();
 syncReminder();
 if (!S.settings.setup && !S.income.length) setTimeout(setupSheet, 400);
-setInterval(function () { var e = document.getElementById('shiftT'); if (e && S.shift) e.textContent = hrs((Date.now() - S.shift.start) / 36e5); }, 20000);
+setInterval(function () {
+  var e = document.getElementById('limitCard');
+  if (e && !sheetOpen) { var w = document.createElement('div'); w.innerHTML = limitCard(); fillIcons(w); e.parentNode.replaceChild(w.firstChild, e); }
+}, 30000);
 document.addEventListener('visibilitychange', function () { if (!document.hidden) { load(); if (!sheetOpen) render(); } });
 function afterRender() { }
