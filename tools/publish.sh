@@ -17,5 +17,5 @@ cat > docs/android/index.html <<HTML
 <p style="color:#8D97A8">If Android asks, allow installing from this source. Your data stays on your phone.</p></body>
 HTML
 touch docs/.nojekyll
-git add -A && git commit -q -m "DriveBook $V" && git push -q
+git add -A && git commit -q -m "DriveBook $V" ${TRAILER:+-m "$TRAILER"} && git push -q
 echo "published $V"

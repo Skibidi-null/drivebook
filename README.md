@@ -8,7 +8,8 @@ A simple Android app for ride-hailing drivers (Uber, Bolt, FreeNow) to track ear
 - Net after partner fee, tax and work costs, and what is left after living costs
 - Month-end and weekly estimates from your recent pace, monthly goal with the daily amount you need
 - What-if calculator, stats per hour, per km, per trip, best days to drive
-- Shift timer, daily reminder, home screen widget, backup and CSV export
+- Weekly fleet payouts: record what the fleet sent and what it took, with cash from riders, and see if it adds up
+- 12 hour driving limit with Go online / Break / End shift, daily reminder, home screen widget, backup and CSV export
 
 All data stays on the phone. Nothing is sent anywhere.
 
