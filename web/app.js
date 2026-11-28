@@ -1,7 +1,7 @@
 'use strict';
 /* DriveBook: simple earnings and costs tracker for ride-hailing drivers.
    All data lives on the phone (localStorage, mirrored to the Android app). */
-var VERSION = '1.2';
+var VERSION = '1.2.1';
 var KEY = 'drivebook.v1';
 var NATIVE = window.DBNative || null;
 
@@ -231,7 +231,7 @@ function sum(a, b) {
   });
   r.days = Object.keys(seen).length + multi;
   /* no hours typed: use the Go online / Break times of that day */
-  Object.keys(seen).forEach(function (d) { if (!noSes[d]) { var h = sesHours(d); r.hours += h; r.sesH += h; } });
+  Object.keys(seen).forEach(function (d) { if (!noSes[d]) { var h = sesHours(d); if (h >= 0.25) { r.hours += h; r.sesH += h; } } });
   function addCost(e, fixed) {
     var amt = num(e.amount), w = isWork(e.cat);
     if (w) { if (fixed) r.workFix += amt; else r.workVar += amt; }
@@ -731,7 +731,7 @@ function weekdayCard() {
     var w = pd(x.date).getDay(); by[w].g += grossOf(x); by[w].d[x.date] = 1;
     if (num(x.hours)) { by[w].h += num(x.hours); hd[x.date] = 1; }
   });
-  [0, 1, 2, 3, 4, 5, 6].forEach(function (w) { Object.keys(by[w].d).forEach(function (d) { if (!hd[d]) by[w].h += sesHours(d); }); });
+  [0, 1, 2, 3, 4, 5, 6].forEach(function (w) { Object.keys(by[w].d).forEach(function (d) { if (!hd[d]) { var sh = sesHours(d); if (sh >= 0.25) by[w].h += sh; } }); });
   var rows = [1, 2, 3, 4, 5, 6, 0].map(function (w) { var n = Object.keys(by[w].d).length; return { w: w, avg: n ? by[w].g / n : 0, ph: by[w].h ? by[w].g / by[w].h : 0, n: n }; });
   var max = 0; rows.forEach(function (r) { max = Math.max(max, r.avg); });
   if (!max) return '';
