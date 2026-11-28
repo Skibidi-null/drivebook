@@ -986,7 +986,7 @@ function goOnline() {
   toast(L.over ? 'Careful: your 12 hours are used up.' : 'Online. ' + hm(L.left) + ' left to drive.');
   if (NATIVE && NATIVE.askNotifications) { try { NATIVE.askNotifications(); } catch (e) { } }
 }
-function closeSession() { var now = Date.now(); S.sessions.forEach(function (x) { if (!x.end) x.end = now; }); save(); render(); }
+function closeSession() { var now = Date.now(); S.sessions.forEach(function (x) { if (!x.end) x.end = now; }); S.sessions = S.sessions.filter(function (x) { return x.end - x.start >= 6e4; }); save(); render(); }
 function endShift() {
   var L = limitState();
   closeSession();
