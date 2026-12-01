@@ -236,6 +236,19 @@ details.more summary::-webkit-details-marker{display:none}
 #sheetwrap.open #scrim{opacity:1}
 #sheetwrap.open #sheet{transform:none}
 .grab{width:40px;height:5px;border-radius:3px;background:var(--card3);margin:4px auto 12px}
+#sheet{overscroll-behavior:contain}
+/* end-of-day checklist on Home */
+.steps{margin-top:12px;border-top:1px solid var(--line)}
+.stp{display:flex;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.stp .mid{flex:1;min-width:0;padding:0 10px}
+.stp .mid b{display:block;font-size:14.5px}
+.stp .mid small{display:block;font-size:12.5px;color:var(--muted);margin-top:2px;line-height:1.35}
+.sti{width:30px;height:30px;border-radius:10px;flex:none;display:flex;align-items:center;justify-content:center;background:var(--card2);color:var(--faint)}
+.sti svg{width:17px;height:17px}
+.stp.ok .sti{background:var(--greenbg,rgba(47,212,126,.15));color:var(--green)}
+.shx{position:absolute;top:12px;right:14px;width:40px;height:40px;border-radius:13px;background:var(--card);border:1px solid var(--edge);display:flex;align-items:center;justify-content:center;color:var(--muted);z-index:2}
+.shx svg{width:20px;height:20px}
+#sheet .sh-title{padding-right:50px}
 .sh-title{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;min-height:44px}
 .sh-title h2{margin:0;font-size:21px;letter-spacing:-.3px}
 

@@ -1,7 +1,7 @@
 'use strict';
 /* DriveBook: simple earnings and costs tracker for ride-hailing drivers.
    All data lives on the phone (localStorage, mirrored to the Android app). */
-var VERSION = '1.2.1';
+var VERSION = '1.3.0';
 var KEY = 'drivebook.v1';
 var NATIVE = window.DBNative || null;
 
@@ -59,11 +59,12 @@ var IC = {
 };
 function icon(n, cls) { return '<svg class="i ' + (cls || '') + '" viewBox="0 0 24 24">' + (IC[n] || '') + '</svg>'; }
 
-/* ---------- categories ---------- */
+/* ---------- categories ----------
+   1.3: every cost comes off the week's earnings (w: 1 for all), so there is one clear net. */
 var CATS = {
   fuel: { n: 'Fuel', w: 1, i: 'fuel' },
   carrent: { n: 'Car rent', w: 1, i: 'car' },
-  partner: { n: 'Partner fee', w: 1, i: 'users' },
+  partner: { n: 'Fleet fee', w: 1, i: 'users' },
   insurance: { n: 'Insurance', w: 1, i: 'shield' },
   service: { n: 'Repairs and service', w: 1, i: 'wrench' },
   wash: { n: 'Car wash', w: 1, i: 'drop' },
@@ -71,14 +72,15 @@ var CATS = {
   phone: { n: 'Phone and internet', w: 1, i: 'phone' },
   fines: { n: 'Fines', w: 1, i: 'ticket' },
   workother: { n: 'Other work cost', w: 1, i: 'box' },
-  rent: { n: 'Room / flat rent', w: 0, i: 'bed' },
-  food: { n: 'Food', w: 0, i: 'food' },
-  bills: { n: 'Bills', w: 0, i: 'bolt' },
-  home: { n: 'Money sent home', w: 0, i: 'send' },
-  personal: { n: 'Personal', w: 0, i: 'bag' },
-  other: { n: 'Other', w: 0, i: 'dots' }
+  rent: { n: 'Room / flat rent', w: 1, i: 'bed' },
+  food: { n: 'Food', w: 1, i: 'food' },
+  bills: { n: 'Bills', w: 1, i: 'bolt' },
+  home: { n: 'Money sent home', w: 1, i: 'send' },
+  personal: { n: 'Personal', w: 1, i: 'bag' },
+  other: { n: 'Other', w: 1, i: 'dots' }
 };
-var PLATFORMS = ['Uber', 'Bolt', 'FreeNow', 'Other'];
+/* apps you drive for: Uber by default, more can be added in Settings */
+function apps() { var a = S && S.settings && Array.isArray(S.settings.apps) ? S.settings.apps : []; return a.length ? a : ['Uber']; }
 var WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 var WDL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -135,7 +137,7 @@ var DEFAULTS = {
   settings: {
     cur: 'zł', earnMode: 'net', uberPct: 25, partnerPct: 0, taxPct: 0, workDays: [1, 2, 3, 4, 5, 6],
     goalMonth: 0, avgDays: 14, theme: 'dark', remind: false, remindTime: '22:00', setup: false, lastBackup: '',
-    payday: 3, fleetTax: false
+    payday: 3, fleetTax: false, apps: ['Uber'], seeded13: false
   },
   income: [], expenses: [], recurring: [], sessions: [], payouts: []
 };
@@ -162,7 +164,40 @@ function merge(d) {
   if (!Array.isArray(o.settings.workDays) || !o.settings.workDays.length) o.settings.workDays = [1, 2, 3, 4, 5, 6];
   if (o.shift && o.shift.start) { o.sessions.push({ id: uid(), start: o.shift.start, end: null }); }
   delete o.shift;
+  /* 1.3: PLN only, you type the total the app shows, Uber only unless you add apps */
+  o.settings.cur = 'zł';
+  o.settings.earnMode = 'net';
+  o.settings.setup = true;
+  if (!Array.isArray(o.settings.apps) || !o.settings.apps.length) o.settings.apps = ['Uber'];
+  /* 1.3: weekly car rent 600 and fleet fee 170, counted every week, taken by the fleet from the payout */
+  if (!o.settings.seeded13) {
+    var first = today();
+    o.income.concat(o.expenses).forEach(function (x) { if (x.date && x.date < first) first = x.date; });
+    /* from your first entry, and at least 6 weeks back so every week you can add a payout for includes them */
+    var from = weekStart(first), back = addD(weekStart(today()), -42);
+    if (back < from) from = back;
+    var hasActive = function (cat) { return o.recurring.some(function (r) { return r.cat === cat && !r.paused && (!r.end || r.end >= today()); }); };
+    if (!hasActive('carrent')) o.recurring.push({ id: uid(), cat: 'carrent', auto: true, every: 'week', day: 1, name: 'Car rent', amount: 600, start: from, fleet: true });
+    if (!hasActive('partner') && !num(o.settings.partnerPct)) o.recurring.push({ id: uid(), cat: 'partner', auto: true, every: 'week', day: 1, name: 'Fleet fee', amount: 170, start: from, fleet: true });
+    o.settings.seeded13 = true;
+  }
   return o;
+}
+/* The weekly cost that is in use now (car rent or fleet fee). */
+function weeklyCost(cat) {
+  var t = today(), best = null;
+  S.recurring.forEach(function (r) { if (r.cat === cat && r.every === 'week' && !r.paused && (!r.end || r.end >= t) && (!best || (r.start || '') > (best.start || ''))) best = r; });
+  return best;
+}
+/* Change a weekly cost from this week on. Past weeks keep the old amount. */
+function setWeeklyCost(cat, amount) {
+  var ws = weekStart(today()), r = weeklyCost(cat);
+  if (r && num(r.amount) === amount) return;
+  if (r) {
+    if ((r.start || '') < ws) r.end = addD(ws, -1); /* old amount stays for past weeks */
+    else { if (amount > 0) { r.amount = amount; return; } del(S.recurring, r.id); return; }
+  }
+  if (amount > 0) S.recurring.push({ id: uid(), cat: cat, auto: true, every: 'week', day: 1, name: cat === 'carrent' ? 'Car rent' : 'Fleet fee', amount: amount, start: ws, fleet: true });
 }
 function save() {
   var j = JSON.stringify(S);
@@ -175,7 +210,9 @@ function save() {
 /* ---------- money maths ---------- */
 function isWork(cat) { return CATS[cat] ? CATS[cat].w === 1 : false; }
 function earnOf(x) { var e = num(x.amount); if (S.settings.earnMode === 'fares') e = e * (1 - num(S.settings.uberPct) / 100); return e; }
-function grossOf(x) { return earnOf(x) + num(x.tips) + num(x.bonus); }
+/* 1.3: the amount you type is the total the Uber app shows. It already includes cash, tips and bonuses,
+   so tips and cash are only noted, never added on top. */
+function grossOf(x) { return earnOf(x); }
 function daysOf(x) { var n = Math.round(num(x.days)); return n > 1 ? Math.min(n, 7) : 1; }
 /* hours online on a day, from the driving-limit sessions */
 function sesHours(d) {
@@ -292,15 +329,25 @@ function weekInfo(wk, fleet) {
 function expOf(wk, gross, cash, fleet) {
   var st = S.settings, b = addD(wk, 6);
   var o = { wk: wk, end: b, gross: gross, cash: cash, tax: st.fleetTax ? gross * num(st.taxPct) / 100 : 0, items: [] };
-  if (fleet !== null && fleet !== undefined) { o.typed = true; o.fleet = fleet; o.ded = fleet + o.tax; }
+  /* fuel paid with the fleet fuel card: the fleet takes it from the payout */
+  o.fuel = 0;
+  S.expenses.forEach(function (e) { if (e.cat === 'fuel' && fuelCard(e) && e.date >= wk && e.date <= b) o.fuel += num(e.amount); });
+  /* older payouts where you typed what the fleet took: that number already covered everything */
+  if (fleet !== null && fleet !== undefined) { o.typed = true; o.fleet = fleet; o.fuel = 0; o.ded = fleet + o.tax; }
   else {
     o.partner = gross * num(st.partnerPct) / 100; o.fixed = 0;
     recurIn(wk, b).forEach(function (e) { var r = find(S.recurring, e.id); if (e.cat === 'partner' || (r && r.fleet)) { o.fixed += e.amount; o.items.push(e); } });
-    o.ded = o.partner + o.fixed + o.tax;
+    o.ded = o.partner + o.fixed + o.tax + o.fuel;
   }
   o.expected = gross - cash - o.ded;
+  /* costs you paid yourself that week (car wash, food...): they come off what you keep, not off the payout */
+  o.own = 0;
+  S.expenses.forEach(function (e) { if (e.date >= wk && e.date <= b && !(e.cat === 'fuel' && fuelCard(e) && !o.typed)) o.own += num(e.amount); });
+  recurIn(wk, b).forEach(function (e) { var r = find(S.recurring, e.id); if (!(e.cat === 'partner' || (r && r.fleet))) o.own += e.amount; });
   return o;
 }
+/* fuel is on the fleet card unless you said you paid it yourself */
+function fuelCard(e) { return e.card !== false; }
 /* a week with no payout yet: use the last typed fleet amount if there is no partner fee in Settings */
 function weekGuess(wk) { var fe = fleetEst(); return weekInfo(wk, !payoutOf(wk) && fe ? fe : undefined); }
 function lastFleet() { var best = null; S.payouts.forEach(function (p) { if (hasFleet(p) && (!best || p.week > best.week)) best = p; }); return best ? best.fleet : null; }
@@ -398,9 +445,12 @@ function vibrate() { try { if (navigator.vibrate) navigator.vibrate(12); } catch
 
 /* sheet */
 var sheetOpen = false, sheetCb = null;
+function resetSheetDrag() { var sh = document.getElementById('sheet'); sh.style.transition = ''; sh.style.transform = ''; }
 function openSheet(html, onClose) {
   var sh = document.getElementById('sheet');
-  sh.innerHTML = '<div class="grab"></div>' + html;
+  resetSheetDrag();
+  /* a close button on every sheet, so it can always be closed with one tap */
+  sh.innerHTML = '<div class="grab"></div><button class="shx" data-act="close" aria-label="Close">' + icon('close') + '</button>' + html;
   fillIcons(sh);
   sh.scrollTop = 0;
   document.getElementById('sheetwrap').className = 'open';
@@ -410,18 +460,42 @@ function openSheet(html, onClose) {
 function closeSheet(fromPop) {
   if (!sheetOpen) return;
   sheetOpen = false;
+  resetSheetDrag();
   document.getElementById('sheetwrap').className = '';
   var cb = sheetCb; sheetCb = null; if (cb) cb();
   if (!fromPop) { try { history.back(); } catch (e) { } }
 }
 window.addEventListener('popstate', function () { if (sheetOpen) closeSheet(true); });
 document.getElementById('scrim').addEventListener('click', function () { closeSheet(); });
-/* swipe down to close */
+/* swipe down to close.
+   The old version let the WebView take over the gesture (touchcancel), which left the sheet stuck half way. */
 (function () {
-  var sh = document.getElementById('sheet'), y0 = null, dy = 0;
-  sh.addEventListener('touchstart', function (e) { y0 = sh.scrollTop <= 0 ? e.touches[0].clientY : null; dy = 0; }, { passive: true });
-  sh.addEventListener('touchmove', function (e) { if (y0 === null) return; dy = e.touches[0].clientY - y0; if (dy > 0) { sh.style.transition = 'none'; sh.style.transform = 'translateY(' + dy + 'px)'; } }, { passive: true });
-  sh.addEventListener('touchend', function () { sh.style.transition = ''; sh.style.transform = ''; if (y0 !== null && dy > 110) closeSheet(); y0 = null; });
+  var sh = document.getElementById('sheet'), y0 = null, dy = 0, t0 = 0, dragging = false;
+  sh.addEventListener('touchstart', function (e) {
+    var t = e.target;
+    /* do not start a drag from text fields or sideways scrolling chips */
+    if (sh.scrollTop > 0 || (t.closest && t.closest('input,textarea,select,.chips.scroll'))) { y0 = null; return; }
+    y0 = e.touches[0].clientY; dy = 0; t0 = Date.now(); dragging = false;
+  }, { passive: true });
+  sh.addEventListener('touchmove', function (e) {
+    if (y0 === null) return;
+    dy = e.touches[0].clientY - y0;
+    if (dy > 6 && sh.scrollTop <= 0) {
+      dragging = true;
+      if (e.cancelable) e.preventDefault(); /* keep the gesture ours */
+      sh.style.transition = 'none'; sh.style.transform = 'translateY(' + dy + 'px)';
+    } else if (!dragging) { y0 = null; resetSheetDrag(); } /* scrolling up: normal scroll */
+  }, { passive: false });
+  function end() {
+    if (y0 === null) return;
+    var fast = dy > 40 && Date.now() - t0 < 250;
+    var shut = dragging && (dy > 90 || fast);
+    y0 = null; dragging = false;
+    resetSheetDrag();
+    if (shut) closeSheet();
+  }
+  sh.addEventListener('touchend', end);
+  sh.addEventListener('touchcancel', end);
 })();
 
 /* Android back button */
@@ -437,55 +511,42 @@ function stat(k, v, cls) { return '<div class="st"><div class="k">' + k + '</div
 function vHome() {
   var t = today(), st = S.settings;
   var d = sum(t, t), ws = weekStart(t), w = sum(ws, t), m = sum(monthStart(t), t);
-  var pm = project(monthStart(t), monthEnd(t)), B = basis();
   var dt = new Date(), hr = dt.getHours();
   var h = '<div class="top"><div><div class="sub">' + WDL[dt.getDay()] + ', ' + dt.getDate() + ' ' + MONL[dt.getMonth()] + '</div><h1>' + (hr < 5 ? 'Good night' : hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening') + '</h1></div>' +
     '<button class="iconbtn" data-act="settings" aria-label="Settings"><i data-ic="gear"></i></button></div>';
 
-  if (!S.settings.setup) h += '<button class="note" data-act="setup" style="display:block;width:100%;text-align:left">New here? <b style="color:var(--blue)">Set up in 1 minute</b> so the net amounts are right (rent, tax, regular costs).</button>';
   var nEnt = S.income.length + S.expenses.length;
   if (nEnt >= 10 && (!st.lastBackup || dayDiff(st.lastBackup, t) >= 14)) h += '<button class="note warn rowbtn" data-act="backup">' + icon('download') + '<span><b>Save a backup</b><br><span class="tiny">' + (st.lastBackup ? 'Last backup ' + dayDiff(st.lastBackup, t) + ' days ago.' : 'You have no backup yet.') + ' Tap to save one.</span></span></button>';
 
-  /* today */
-  var usual = B ? B.perDay : 0;
-  h += '<div class="card hero"><div class="row"><span class="eyebrow">Earned today</span>' + (d.hours ? '<span class="pill g">' + hrs(d.hours) + '</span>' : '') + '</div>' +
-    '<div class="big">' + bigMoney(d.gross) + '</div>' +
-    (usual ? '<div class="bar thin"><div style="width:' + pct(d.gross, usual) + '%"></div></div><div class="tiny mut">' + (d.gross >= usual ? 'Better than your usual day of ' + money0(usual) : money0(usual - d.gross) + ' to your usual day of ' + money0(usual)) + '</div>' : '') +
-    '<div class="stats3">' + stat('Net', money0(d.net), d.net < 0 ? 'neg' : '') + stat('Costs', money0(d.work + d.livingVar)) + stat('Per hour', d.hours ? money(d.gross / d.hours, 0) : '-') + stat('Cash', d.cash ? money0(d.cash) : '-') + '</div>' +
+  /* today: a simple end-of-day checklist */
+  var todayInc = S.income.filter(function (x) { return x.date === t; });
+  var todayExp = S.expenses.filter(function (x) { return x.date === t; });
+  var expT = todayExp.reduce(function (s, x) { return s + num(x.amount); }, 0);
+  h += '<div class="card hero"><div class="row"><span class="eyebrow">Today</span>' + (d.hours ? '<span class="pill g">' + hrs(d.hours) + '</span>' : '') + '</div>';
+  if (todayInc.length) {
+    h += '<div class="big">' + bigMoney(d.gross) + '</div><div class="small mut">Total in the Uber app</div>' +
+      '<div class="stats3">' + stat('Cash in hand', money0(d.cash)) + stat('Costs today', expT ? money0(expT) : '-') + stat('Per hour', d.hours ? money(d.gross / d.hours, 0) : '-') + '</div>';
+  } else h += '<div class="small mut" style="margin:6px 0 2px">Nothing added for today yet.</div>';
+  h += '<div class="steps">' +
+    step(todayInc.length > 0, '1. Uber total and cash', todayInc.length ? money0(d.gross) + ' total, ' + money0(d.cash) + ' of it in cash' : 'Type the total the Uber app shows for today, and how much of it was cash', todayInc.length ? 'editInc' : 'addInc', todayInc.length ? todayInc[todayInc.length - 1].id : '', todayInc.length ? 'Edit' : 'Add') +
+    step(todayExp.length > 0, '2. Fuel or other costs', todayExp.length ? todayExp.length + (todayExp.length === 1 ? ' cost, ' : ' costs, ') + money0(expT) : 'Only if you filled up or paid for something today', '', '', '') +
+    '</div>' +
     '<div class="qa"><button data-act="addInc">' + icon('coins') + 'Earnings</button><button data-act="addFuel">' + icon('fuel') + 'Fuel</button><button data-act="addExp">' + icon('wallet') + 'Expense</button></div></div>';
 
-  h += limitCard();
-  h += payoutCard();
-
-  /* week */
-  var wGoal = num(st.goalMonth) > 0 ? num(st.goalMonth) * 12 / 52 : 0;
+  /* this week: earnings minus every cost = net */
+  var WB = weekBreak(ws);
   h += '<div class="card">' + ch('week', 'b', 'This week', shortRange(ws, addD(ws, 6))) +
-    '<div class="stats3">' + stat('Earned', money0(w.gross)) + stat('Costs', money0(w.work + w.partner + w.tax)) + stat('Net', money0(w.net), w.net < 0 ? 'neg' : 'pos') + '</div>' +
-    weekBars(ws) +
-    (wGoal ? '<div class="bar' + (w.net < wGoal * 0.5 ? ' amber' : '') + '"><div style="width:' + pct(w.net, wGoal) + '%"></div></div><div class="tiny mut">' + money0(Math.max(0, w.net)) + ' of ' + money0(wGoal) + ' weekly goal</div>' : '') +
-    '</div>';
+    '<ul class="wf">' + WB.L.map(function (l) { return li(l[0], l[1], l[2]); }).join('') + li('Net (yours)', WB.net, 'tot final') + '</ul>' +
+    '<div class="grid2" style="margin-top:12px">' + mini('Cash in hand', money0(WB.W.cash)) + mini('Fleet sends ' + payLabel(paydayOf(ws), true), money0(WB.W.expected), WB.W.expected < 0 ? 'neg' : '') + '</div>' +
+    '<div class="tiny mut" style="margin-top:8px">Cash in hand is part of the total, not extra. Fleet sends = total - cash - car rent - fleet fee - fuel on the card.</div>' +
+    weekBars(ws) + '</div>';
 
-  /* month + estimate */
+  h += payoutCard();
+  h += limitCard();
+
+  /* month */
   h += '<div class="card">' + ch('month', 'g', MONL[dt.getMonth()], m.days + (m.days === 1 ? ' work day' : ' work days')) +
-    '<div class="stats3">' + stat('Earned', money0(m.gross)) + stat('Costs', money0(m.work + m.partner + m.tax)) + stat('Net', money0(m.net), m.net < 0 ? 'neg' : 'pos') + '</div>';
-  if (pm) {
-    h += '<div class="est"><div class="row"><span class="small mut">Month-end estimate</span><span class="tiny mut">' + pm.rem + (pm.rem === 1 ? ' work day left' : ' work days left') + '</span></div>' +
-      '<div class="grid2" style="margin-top:8px">' + mini('Earnings', money0(pm.gross)) + mini('Net', money0(pm.net), pm.net < 0 ? 'neg' : 'pos') + '</div>' +
-      '<div class="row" style="margin-top:10px"><span class="small">Left after rent and living</span><b class="' + (pm.left < 0 ? 'neg' : '') + '">' + money0(pm.left) + '</b></div>';
-    if (num(st.goalMonth) > 0) {
-      var need = pm.needPerDay(num(st.goalMonth));
-      h += '<div class="bar' + (pm.net < num(st.goalMonth) ? ' amber' : '') + '"><div style="width:' + pct(m.net, num(st.goalMonth)) + '%"></div></div>' +
-        '<div class="tiny mut">' + (need === 0 ? 'Goal of ' + money0(num(st.goalMonth)) + ' reached. Well done.' : need === Infinity || need === null ? 'No work days left to reach the goal.' : 'To reach ' + money0(num(st.goalMonth)) + ' net: earn about <b>' + money0(need) + '</b> per work day') + '</div>';
-    }
-    h += '</div>';
-  } else h += '<div class="tiny mut" style="margin-top:10px">Add your earnings for a few days and you will see a month-end estimate here.</div>';
-  h += '</div>';
-
-  /* rates */
-  if (B) {
-    h += '<div class="card">' + ch('avg', 'a', 'Your averages', 'last ' + B.span + ' days') + '<div class="stats3">' +
-      stat('Per work day', money0(B.perDay)) + stat('Per hour', B.perHour ? money(B.perHour, 0) : '-') + stat('Per km', B.perKm ? money(B.perKm) : '-') + '</div></div>';
-  }
+    '<div class="stats3">' + stat('Earned', money0(m.gross)) + stat('Costs', money0(m.work + m.partner + m.tax)) + stat('Net', money0(m.net), m.net < 0 ? 'neg' : 'pos') + '</div></div>';
 
   /* recent */
   var rec = entries().slice(0, 5);
@@ -493,6 +554,27 @@ function vHome() {
     h += '<div class="row sect"><b>Recent</b><button class="small link" data-tab="history">See all</button></div><div class="group">' + rec.map(itemHtml).join('') + '</div>';
   }
   return h;
+}
+function step(isDone, title, sub, act, id, label) {
+  return '<div class="stp' + (isDone ? ' ok' : '') + '"><span class="sti">' + icon(isDone ? 'check' : 'dots') + '</span><span class="mid"><b>' + title + '</b><small>' + sub + '</small></span>' +
+    (act ? '<button class="btn sm' + (isDone ? '' : ' pri') + '" data-act="' + act + '"' + (id ? ' data-id="' + id + '"' : '') + '>' + label + '</button>' : '') + '</div>';
+}
+/* One week from Monday wk: the Uber total, every cost, and the net that is yours. */
+function weekBreak(wk) {
+  var W = weekInfo(wk), st = S.settings, L = [], tax = W.gross * num(st.taxPct) / 100, fees = 0;
+  L.push(['Earned (Uber total)', W.gross, 'tot']);
+  if (W.typed) { L.push(['What the fleet took', -W.fleet]); fees = W.fleet; }
+  else {
+    if (W.partner) L.push(['Fleet fee ' + fmtN(num(st.partnerPct), 1) + '%', -W.partner]);
+    var g = {}, order = [];
+    W.items.forEach(function (e) { var n = e.name || (CATS[e.cat] || CATS.other).n; if (!(n in g)) { g[n] = 0; order.push(n); } g[n] += e.amount; });
+    order.forEach(function (n) { L.push([esc(n), -g[n]]); });
+    fees = W.partner + W.fixed;
+  }
+  if (W.fuel) L.push(['Fuel (fleet card)', -W.fuel]);
+  if (tax) L.push(['Tax / ZUS', -tax]);
+  if (W.own) L.push(['Other costs you paid', -W.own]);
+  return { W: W, L: L, tax: tax, net: W.gross - fees - W.fuel - tax - W.own };
 }
 function mini(k, v, cls) { return '<div class="mini"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div></div>'; }
 /* seven small bars for the days of a week */
@@ -506,25 +588,27 @@ function weekBars(ws) {
 }
 /* Home card: what the fleet sends */
 function payoutCard() {
-  var t = today(), ws = weekStart(t), lw = addD(ws, -7), L = weekGuess(lw), lp = payoutOf(lw), T = weekGuess(ws);
-  if (!S.payouts.length && !L.n && !T.n) return '';
-  var pdL = paydayOf(lw), h = '<div class="card" id="payCard">';
+  var t = today(), ws = weekStart(t), lw = addD(ws, -7), L = weekInfo(lw), lp = payoutOf(lw);
+  if (!S.payouts.length && !L.n) return '';
+  var pdL = paydayOf(lw), h = '<div class="card" id="payCard">' + ch('bank', 'g', 'Last week payout', shortRange(lw, addD(lw, 6)));
   if (lp) {
     var dw = diffWords(num(lp.received) - L.expected);
-    h += ch('bank', 'g', 'Fleet payout', 'next ' + payLabel(paydayOf(ws))) +
-      '<div class="row" style="align-items:flex-end"><div><div class="eyebrow">Last week received</div><div class="big md">' + bigMoney(num(lp.received), 0) + '</div></div>' +
+    h += '<div class="row" style="align-items:flex-end"><div><div class="eyebrow">Fleet sent</div><div class="big md">' + bigMoney(num(lp.received), 0) + '</div></div>' +
       '<button class="btn sm" data-act="editPay" data-id="' + lp.id + '">' + icon('edit') + 'Edit</button></div>' +
-      '<div class="dw ' + dw.c + '">' + icon(dw.i) + '<span>' + dw.t + '</span></div>';
+      '<div class="dw ' + dw.c + '">' + icon(dw.i) + '<span>' + dw.t + '</span></div>' + haveList(L, num(lp.received));
   } else {
     var when = t < pdL ? 'Expected on ' + payLabel(pdL) : t === pdL ? 'Payday is today' : 'Payday was ' + payLabel(pdL) + '. Did the money come?';
-    h += ch('bank', 'g', 'Fleet payout', shortRange(lw, addD(lw, 6))) +
-      '<div class="row" style="align-items:flex-end"><div><div class="eyebrow">Last week expected</div><div class="big md ' + (L.expected < 0 ? 'neg' : '') + '">' + bigMoney(L.expected, 0) + '</div></div>' +
+    h += '<div class="row" style="align-items:flex-end"><div><div class="eyebrow">Fleet should send</div><div class="big md ' + (L.expected < 0 ? 'neg' : '') + '">' + bigMoney(L.expected, 0) + '</div></div>' +
       '<button class="btn sm pri" data-act="addPay" data-week="' + lw + '">' + icon('plus') + 'Add payout</button></div>' +
-      '<div class="tiny mut" style="margin-top:4px">' + when + (L.expected < 0 ? ' Cash in hand is more than the payout: you may owe the fleet.' : '') + '</div>';
+      '<div class="tiny mut" style="margin-top:4px">' + when + '. When it comes, tap Add payout and type what they sent.' + (L.expected < 0 ? ' Your cash is more than the payout: you may owe the fleet.' : '') + '</div>';
   }
-  h += '<div class="eyebrow" style="margin-top:14px">This week so far</div><div class="stats3" style="margin-top:6px">' + stat('Cash in hand', money0(T.cash)) + stat('Payout so far', money0(T.expected), T.expected < 0 ? 'neg' : '') + '</div>' +
-    '<div class="tiny mut" style="margin-top:6px">Paid on ' + payLabel(paydayOf(ws)) + '. Add cash from riders when you save earnings.</div></div>';
-  return h;
+  return h + '</div>';
+}
+/* what you really have from a week: payout + cash in hand - costs you paid yourself */
+function haveList(W, received) {
+  var have = received + W.cash, keep = have - W.own;
+  return '<ul class="wf" style="margin-top:10px">' + li('Fleet sent', received) + li('Cash from riders (in your pocket)', W.cash) + li('You got', have, 'tot') +
+    (W.own ? li('Costs you paid yourself', -W.own) + li('You actually have', keep, 'tot final') : '') + '</ul>';
 }
 function payLabel(d, short) { var x = pd(d); return (short ? WD : WDL)[x.getDay()] + ' ' + x.getDate() + (short ? '' : ' ' + MON[x.getMonth()]); }
 
@@ -543,19 +627,20 @@ function itemHtml(e) {
     if (num(x.trips)) bits.push(num(x.trips) + ' trips');
     if (num(x.hours)) bits.push(hrs(num(x.hours)));
     if (num(x.km)) bits.push(fmtN(num(x.km), 0) + ' km');
-    if (num(x.tips)) bits.push('tips ' + money(num(x.tips)));
-    if (num(x.cash)) bits.push('cash ' + money0(num(x.cash)));
+    if (num(x.cash)) bits.push('of it cash ' + money0(num(x.cash)));
+    if (num(x.tips)) bits.push('tips ' + money0(num(x.tips)));
     if (daysOf(x) > 1) bits.push(daysOf(x) + ' days');
     if (x.note) bits.push(esc(x.note));
     return '<button class="item" data-act="editInc" data-id="' + x.id + '"><span class="ic g">' + icon('coins') + '</span><span class="mid"><div class="t1">' + esc(x.platform || 'Uber') + ' earnings</div><div class="t2">' + (bits.join(' · ') || fmtDate(x.date)) + '</div></span><span class="amt pos">+' + money(grossOf(x)) + '</span></button>';
   }
-  if (e.k === 'fee') return '<button class="item" data-act="editPay" data-id="' + x.id + '"><span class="ic r">' + icon('users') + '</span><span class="mid"><div class="t1">Partner fee</div><div class="t2">Fleet took it, week ' + shortRange(x.week, x.date) + '</div></span><span class="amt neg">-' + money(num(x.amount)) + '</span></button>';
+  if (e.k === 'fee') return '<button class="item" data-act="editPay" data-id="' + x.id + '"><span class="ic r">' + icon('users') + '</span><span class="mid"><div class="t1">Fleet fee</div><div class="t2">Fleet took it, week ' + shortRange(x.week, x.date) + '</div></span><span class="amt neg">-' + money(num(x.amount)) + '</span></button>';
   var c = CATS[x.cat] || CATS.other, b2 = [];
   if (x.liters) b2.push(fmtN(num(x.liters)) + ' L');
   if (x.liters && num(x.amount)) b2.push(money(num(x.amount) / num(x.liters)) + '/L');
   if (x.odo) b2.push(fmtN(num(x.odo), 0) + ' km on clock');
+  if (x.cat === 'fuel') b2.unshift(fuelCard(x) ? 'fleet card' : 'paid myself');
   if (x.note) b2.push(esc(x.note));
-  return '<button class="item" data-act="editExp" data-id="' + x.id + '"><span class="ic ' + (c.w ? 'r' : 'b') + '">' + icon(c.i) + '</span><span class="mid"><div class="t1">' + c.n + '</div><div class="t2">' + (b2.join(' · ') || (c.w ? 'Work cost' : 'Living cost')) + '</div></span><span class="amt neg">-' + money(num(x.amount)) + '</span></button>';
+  return '<button class="item" data-act="editExp" data-id="' + x.id + '"><span class="ic ' + (c.w ? 'r' : 'b') + '">' + icon(c.i) + '</span><span class="mid"><div class="t1">' + c.n + '</div><div class="t2">' + (b2.join(' · ') || fmtDate(x.date)) + '</div></span><span class="amt neg">-' + money(num(x.amount)) + '</span></button>';
 }
 function vHistory() {
   var h = '<div class="top"><div><h1>History</h1><div class="sub">Tap an entry to change or delete it</div></div></div>';
@@ -629,15 +714,13 @@ function vStats() {
 
   /* breakdown */
   h += '<div class="card"><h3>From earnings to your pocket</h3><ul class="wf">';
-  if (S.settings.earnMode === 'fares') h += li('Fares (before Uber fee)', r.fares) + li('Uber fee', -r.uberFee);
-  h += li('Earnings' + (r.tips ? ' incl. ' + money0(r.tips) + ' tips' : ''), r.gross, 'tot');
-  if (num(S.settings.partnerPct)) h += li('Partner commission (' + fmtN(num(S.settings.partnerPct), 1) + '%)', -r.partner);
-  if (num(S.settings.taxPct)) h += li('Tax to set aside (' + fmtN(num(S.settings.taxPct), 1) + '%)', -r.tax);
-  Object.keys(r.cats).filter(isWork).sort(function (x, y) { return r.cats[y] - r.cats[x]; }).forEach(function (c) { h += li(CATS[c].n, -r.cats[c]); });
-  h += li('Net from driving', r.net, 'tot');
-  Object.keys(r.cats).filter(function (c) { return !isWork(c); }).sort(function (x, y) { return r.cats[y] - r.cats[x]; }).forEach(function (c) { h += li((CATS[c] || CATS.other).n, -r.cats[c]); });
-  h += li('Left for you', r.left, 'tot final') + '</ul>';
-  if (r.gross > 0) h += '<div class="tiny mut" style="margin-top:8px">You keep ' + fmtN(pct(Math.max(0, r.net), r.gross), 0) + '% of what you earn after work costs.</div>';
+  h += li('Earned (Uber total)', r.gross, 'tot');
+  if (num(S.settings.partnerPct)) h += li('Fleet fee (' + fmtN(num(S.settings.partnerPct), 1) + '%)', -r.partner);
+  if (num(S.settings.taxPct)) h += li('Tax / ZUS (' + fmtN(num(S.settings.taxPct), 1) + '%)', -r.tax);
+  Object.keys(r.cats).sort(function (x, y) { return r.cats[y] - r.cats[x]; }).forEach(function (c) { h += li((CATS[c] || CATS.other).n, -r.cats[c]); });
+  h += li('Net (yours)', r.net, 'tot final') + '</ul>';
+  if (r.cash) h += '<div class="tiny mut" style="margin-top:8px">' + money0(r.cash) + ' of the total came as cash from riders.</div>';
+  if (r.gross > 0) h += '<div class="tiny mut" style="margin-top:4px">You keep ' + fmtN(pct(Math.max(0, r.net), r.gross), 0) + '% of what you earn.</div>';
   h += '</div>';
 
   /* chart */
@@ -745,10 +828,10 @@ function monthsCard() {
   for (var i = 0; i < 6; i++) {
     var m = new Date(d.getFullYear(), d.getMonth() - i, 1), a = ds(m), b = monthEnd(a), r = sum(a, b > t ? t : b);
     if (!r.gross && !r.work && i > 0) continue;
-    rows += '<tr><td>' + MON[m.getMonth()] + '</td><td>' + money0(r.gross) + '</td><td>' + money0(r.work + r.partner + r.tax) + '</td><td class="' + (r.net < 0 ? 'neg' : 'pos') + '">' + money0(r.net) + '</td><td class="' + (r.left < 0 ? 'neg' : '') + '">' + money0(r.left) + '</td></tr>';
+    rows += '<tr><td>' + MON[m.getMonth()] + '</td><td>' + money0(r.gross) + '</td><td>' + money0(r.work + r.partner + r.tax) + '</td><td class="' + (r.net < 0 ? 'neg' : 'pos') + '">' + money0(r.net) + '</td></tr>';
   }
   if (!rows) return '';
-  return '<div class="card"><h3>Last months</h3><table style="width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums" class="mtab"><tr class="mut"><td></td><td>Earned</td><td>Costs</td><td>Net</td><td>Left</td></tr>' + rows + '</table></div>';
+  return '<div class="card"><h3>Last months</h3><table style="width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums" class="mtab"><tr class="mut"><td></td><td>Earned</td><td>Costs</td><td>Net</td></tr>' + rows + '</table></div>';
 }
 
 /* ---------- Plan ---------- */
@@ -762,10 +845,10 @@ function vPlan() {
     var dt = new Date(), dim = pd(monthEnd(t)).getDate();
     h += '<div class="card hero"><span class="eyebrow">' + MONL[dt.getMonth()] + ' estimate</span><div class="big ' + (pm.net < 0 ? 'neg' : 'green') + '">' + bigMoney(pm.net, 0) + '</div><div class="small mut">net from driving, after fees, tax and work costs</div>' +
       '<div class="bar"><div style="width:' + pct(dt.getDate(), dim) + '%;background:var(--blue)"></div></div><div class="tiny mut">Day ' + dt.getDate() + ' of ' + dim + ' · ' + pm.rem + (pm.rem === 1 ? ' work day left' : ' work days left') + '</div>' +
-      '<ul class="wf" style="margin-top:10px">' + li('Earnings', pm.gross, 'tot') + (pm.partner ? li('Partner fee', -pm.partner) : '') + (pm.tax ? li('Tax to set aside', -pm.tax) : '') + li('Work costs (fuel, car, other)', -pm.work) + li('Net from driving', pm.net, 'tot') + li('Rent and living costs', -pm.living) + li('Left for you', pm.left, 'tot final') + '</ul></div>';
+      '<ul class="wf" style="margin-top:10px">' + li('Earnings', pm.gross, 'tot') + (pm.partner ? li('Fleet fee', -pm.partner) : '') + (pm.tax ? li('Tax / ZUS', -pm.tax) : '') + li('Costs (car rent, fleet fee, fuel, other)', -pm.work) + li('Net (yours)', pm.net, 'tot final') + '</ul></div>';
   }
   if (pw) {
-    h += '<div class="card"><h3>This week estimate</h3><div class="grid3">' + mini('Earnings', money0(pw.gross)) + mini('Net', money0(pw.net), pw.net < 0 ? 'neg' : 'pos') + mini('Left', money0(pw.left), pw.left < 0 ? 'neg' : '') + '</div></div>';
+    h += '<div class="card"><h3>This week estimate</h3><div class="grid2">' + mini('Earnings', money0(pw.gross)) + mini('Net', money0(pw.net), pw.net < 0 ? 'neg' : 'pos') + '</div></div>';
   }
 
   /* goal */
@@ -786,9 +869,9 @@ function vPlan() {
     var wd = st.workDays.length;
     var rows = [['Week', 1], ['Month', 52 / 12], ['Year', 52]].map(function (p) {
       var r = pace(B.perDay, wd, B.varPerDay, p[1], B.livPerCal);
-      return '<tr><td>' + p[0] + '</td><td>' + money0(r.gross) + '</td><td class="' + (r.net < 0 ? 'neg' : 'pos') + '">' + money0(r.net) + '</td><td class="' + (r.left < 0 ? 'neg' : '') + '">' + money0(r.left) + '</td></tr>';
+      return '<tr><td>' + p[0] + '</td><td>' + money0(r.gross) + '</td><td class="' + (r.net < 0 ? 'neg' : 'pos') + '">' + money0(r.net) + '</td></tr>';
     }).join('');
-    h += '<div class="card"><h3>At your current pace</h3><table style="width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums" class="mtab"><tr class="mut"><td></td><td>Earned</td><td>Net</td><td>Left</td></tr>' + rows + '</table>' +
+    h += '<div class="card"><h3>At your current pace</h3><table style="width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums" class="mtab"><tr class="mut"><td></td><td>Earned</td><td>Net</td></tr>' + rows + '</table>' +
       '<div class="tiny mut" style="margin-top:8px">Based on ' + money0(B.perDay) + ' per work day (last ' + B.span + ' days, ' + B.days + ' worked), ' + wd + ' work days a week, fuel and other costs at your usual rate, plus your regular costs.</div></div>';
   }
 
@@ -809,34 +892,34 @@ function calcOut() {
     (w.partner ? '<tr><td>Partner fee</td><td>-' + money0(w.partner) + '</td><td>-' + money0(m.partner) + '</td></tr>' : '') +
     (w.tax ? '<tr><td>Tax</td><td>-' + money0(w.tax) + '</td><td>-' + money0(m.tax) + '</td></tr>' : '') +
     '<tr><td>Work costs</td><td>-' + money0(w.work) + '</td><td>-' + money0(m.work) + '</td></tr>' +
-    '<tr style="font-weight:700"><td>Net</td><td class="' + (w.net < 0 ? 'neg' : 'pos') + '">' + money0(w.net) + '</td><td class="' + (m.net < 0 ? 'neg' : 'pos') + '">' + money0(m.net) + '</td></tr>' +
-    '<tr><td>Living costs</td><td>-' + money0(w.living) + '</td><td>-' + money0(m.living) + '</td></tr>' +
-    '<tr style="font-weight:700"><td>Left for you</td><td class="' + (w.left < 0 ? 'neg' : '') + '">' + money0(w.left) + '</td><td class="' + (m.left < 0 ? 'neg' : '') + '">' + money0(m.left) + '</td></tr></table>' +
-    '<div class="tiny mut" style="margin-top:8px">Uses your partner fee (or the last amount the fleet took), tax and regular costs.</div>';
+    '<tr style="font-weight:700"><td>Net</td><td class="' + (w.net < 0 ? 'neg' : 'pos') + '">' + money0(w.net) + '</td><td class="' + (m.net < 0 ? 'neg' : 'pos') + '">' + money0(m.net) + '</td></tr></table>' +
+    '<div class="tiny mut" style="margin-top:8px">Includes car rent, fleet fee and your other regular costs.</div>';
 }
 
 /* ---------- Settings ---------- */
 function vSettings() {
   var st = S.settings;
   var h = '<div class="top"><button class="iconbtn" data-tab="home">' + icon('left') + '</button><h1 style="flex:1;margin-left:12px">Settings</h1></div>';
-  h += '<div class="sech">How you earn</div><div class="set">' +
-    setRow('earnMode', 'What you enter as earnings', st.earnMode === 'fares' ? 'Full fares' : 'Uber app earnings') +
-    (st.earnMode === 'fares' ? setRow('uberPct', 'Uber fee', fmtN(num(st.uberPct), 1) + '%') : '') +
-    setRow('partnerPct', 'Partner fee (% of earnings)', num(st.partnerPct) ? fmtN(num(st.partnerPct), 1) + '%' : 'None') +
-    setRow('taxPct', 'Tax / ZUS to set aside', num(st.taxPct) ? fmtN(num(st.taxPct), 1) + '%' : 'None') +
+  var car = weeklyCost('carrent'), fee = weeklyCost('partner');
+  h += '<div class="sech">Every week (counted automatically)</div><div class="set">' +
+    setRow('carRent', 'Car rent per week', car ? money0(num(car.amount)) : 'None') +
+    setRow('fleetFee', 'Fleet fee per week', fee ? money0(num(fee.amount)) : 'None') +
+    (num(st.partnerPct) ? setRow('partnerPct', 'Fleet fee (% of earnings)', fmtN(num(st.partnerPct), 1) + '%') : '') +
+    '<button data-act="recList"><span class="lt">Other regular costs<small>Room rent, phone, anything that repeats</small></span>' + icon('right') + '</button></div>' +
+    '<div class="tiny mut" style="margin:-4px 6px 12px">A change counts from this week on. Past weeks keep the old amount.</div>';
+  h += '<div class="sech">Fleet payout</div><div class="set">' +
+    setRow('payday', 'Payday', WDL[+st.payday]) +
+    setRow('taxPct', 'Tax / ZUS', num(st.taxPct) ? fmtN(num(st.taxPct), 1) + '%' : 'None') +
+    (num(st.taxPct) ? '<div class="li"><span class="lt">Fleet takes the tax / ZUS from my payout<small>' + (st.fleetTax ? 'On' : 'Off: you pay it yourself') + '</small></span><button class="tg ' + (st.fleetTax ? 'on' : '') + '" data-act="fleetTax"></button></div>' : '') + '</div>';
+  h += '<div class="sech">Apps</div><div class="set">' + setRow('apps', 'Apps you drive for', apps().join(', ')) + '</div>';
+  h += '<div class="sech">Plan and estimates</div><div class="set">' +
     setRow('workDays', 'Work days', st.workDays.length + ' a week') +
     setRow('goalMonth', 'Monthly goal (net)', num(st.goalMonth) ? money0(num(st.goalMonth)) : 'Not set') +
     setRow('avgDays', 'Estimates based on last', st.avgDays + ' days') + '</div>';
-  h += '<div class="sech">Fleet payout</div><div class="set">' +
-    setRow('payday', 'Payday', WDL[+st.payday]) +
-    '<div class="li"><span class="lt">Fleet pays my tax / ZUS<small>' + (st.fleetTax ? 'The tax % is taken from your payout' + (num(st.taxPct) ? '' : '. Set the tax % above.') : 'Off: you pay it yourself') + '</small></span><button class="tg ' + (st.fleetTax ? 'on' : '') + '" data-act="fleetTax"></button></div></div>';
-  h += '<div class="sech">Regular costs</div><div class="set"><button data-act="recList"><span class="lt">Car rent, room rent, fixed partner fee…<small>' + S.recurring.length + ' regular costs, about ' + money0((recurPerWeek(true) + recurPerWeek(false)) * 52 / 12) + ' a month</small></span>' + icon('right') + '</button></div>';
   h += '<div class="sech">App</div><div class="set">' +
-    setRow('cur', 'Currency', st.cur) +
     '<div class="li"><span class="lt">Light theme</span><button class="tg ' + (st.theme === 'light' ? 'on' : '') + '" data-act="theme"></button></div>' +
     (NATIVE ? '<div class="li"><span class="lt">Daily reminder<small>Reminds you to enter the day' + (st.remind ? ' at ' + st.remindTime : '') + '</small></span><button class="tg ' + (st.remind ? 'on' : '') + '" data-act="remind"></button></div>' : '') +
-    (NATIVE && st.remind ? setRow('remindTime', 'Reminder time', st.remindTime) : '') +
-    '<button data-act="setup"><span class="lt">Run quick setup again</span>' + icon('right') + '</button></div>';
+    (NATIVE && st.remind ? setRow('remindTime', 'Reminder time', st.remindTime) : '') + '</div>';
   h += '<div class="sech">Your data</div><div class="set">' +
     '<button data-act="backup"><span class="lt">Save a backup<small>' + (st.lastBackup ? 'Last saved ' + fmtDate(st.lastBackup) : 'Never saved. Do this every week or two.') + '</small></span>' + icon('download') + '</button>' +
     '<button data-act="restore"><span class="lt">Restore from a backup</span>' + icon('upload') + '</button>' +
@@ -855,7 +938,12 @@ function editSetting(k) {
   function numSheet(title, help, val, suffix) {
     return '<div class="sh-title"><h2>' + title + '</h2></div><div class="f pre"><input class="inp bigin" id="sv" inputmode="decimal" value="' + (val || '') + '" placeholder="0"><span>' + suffix + '</span></div><div class="help">' + help + '</div><button class="btn pri block" data-act="saveSet" data-k="' + k + '" style="margin-top:14px">Save</button>';
   }
-  if (k === 'uberPct') html = numSheet('Uber fee', 'Only used if you enter full fares. The app takes this % off to get your earnings.', st.uberPct, '%');
+  if (k === 'carRent' || k === 'fleetFee') {
+    var rc = weeklyCost(k === 'carRent' ? 'carrent' : 'partner');
+    html = numSheet(k === 'carRent' ? 'Car rent per week' : 'Fleet fee per week', 'Counted every week and taken from your payout by the fleet. The new amount counts from this week on. Put 0 if you do not pay it any more.', rc ? num(rc.amount) : '', st.cur);
+  }
+  else if (k === 'apps') html = appsSheet();
+  else if (k === 'uberPct') html = numSheet('Uber fee', 'Only used if you enter full fares. The app takes this % off to get your earnings.', st.uberPct, '%');
   else if (k === 'partnerPct') html = numSheet('Partner fee', 'If your fleet partner takes a % of your earnings, enter it here. A fixed weekly fee goes under Regular costs. You can also skip this and type what the fleet took each week when you add a payout.', st.partnerPct, '%');
   else if (k === 'taxPct') html = numSheet('Tax / ZUS to set aside', 'The app keeps this % of your earnings aside so your net is real. For example ryczałt 8.5%. Put 0 if your partner already pays it for you.', st.taxPct, '%');
   else if (k === 'goalMonth') html = numSheet('Monthly goal', 'How much you want to keep each month after fees, tax and work costs (before rent and food). Put 0 to turn off.', st.goalMonth, st.cur);
@@ -870,6 +958,16 @@ function editSetting(k) {
   openSheet(html);
   var inp = document.getElementById('sv'); if (inp && inp.type !== 'time') setTimeout(function () { inp.focus(); inp.select(); }, 280);
 }
+function appsSheet() {
+  var A = apps();
+  return '<div class="sh-title"><h2>Apps you drive for</h2></div><div class="group">' + A.map(function (a, i) {
+    return '<div class="item"><span class="ic g">' + icon('coins') + '</span><span class="mid"><div class="t1">' + esc(a) + '</div></span>' +
+      (A.length > 1 ? '<button class="iconbtn" data-act="delApp" data-v="' + i + '" style="color:var(--red)" aria-label="Remove">' + icon('trash') + '</button>' : '') + '</div>';
+  }).join('') + '</div>' +
+    '<div class="f" style="margin-top:12px"><label>Add an app</label><input class="inp" id="f_app" placeholder="e.g. Bolt"></div>' +
+    '<button class="btn pri block" data-act="addApp">' + icon('plus') + 'Add app</button>' +
+    '<div class="help" style="margin-top:8px">With only one app, the earnings form does not ask which app.</div>';
+}
 function choice(k, v, t, d, on) {
   return '<button class="item" style="width:100%;text-align:left;' + (on ? 'outline:2px solid var(--green)' : '') + '" data-act="pickChoice" data-k="' + k + '" data-v="' + v + '"><span class="mid"><div class="t1">' + t + '</div><div class="t2" style="white-space:normal">' + d + '</div></span></button>';
 }
@@ -877,44 +975,54 @@ function choice(k, v, t, d, on) {
 /* ---------- forms ---------- */
 var form = {};
 function incomeForm(x) {
-  var e = x || { date: today(), platform: S.lastPlatform || 'Uber' };
-  form = { kind: 'inc', id: e.id || null, platform: e.platform || 'Uber' };
-  var hasMore = num(e.bonus) || e.note || daysOf(e) > 1;
+  var A = apps(), e = x || { date: today(), platform: S.lastPlatform && A.indexOf(S.lastPlatform) >= 0 ? S.lastPlatform : A[0] };
+  form = { kind: 'inc', id: e.id || null, platform: e.platform || A[0] };
+  var plats = A.indexOf(form.platform) < 0 ? A.concat([form.platform]) : A;
+  var hasMore = num(e.tips) || num(e.trips) || num(e.hours) || num(e.km) || e.note || daysOf(e) > 1;
   var h = '<div class="sh-title"><h2>' + (e.id ? 'Edit earnings' : 'Add earnings') + '</h2>' + (e.id ? '<button class="iconbtn" data-act="delInc" data-id="' + e.id + '" style="color:var(--red)">' + icon('trash') + '</button>' : '') + '</div>' +
-    '<div class="chips">' + PLATFORMS.map(function (p) { return '<button class="chip ' + (form.platform === p ? 'on' : '') + '" data-plat="' + p + '">' + p + '</button>'; }).join('') + '</div>' +
-    '<div class="f"><label>' + (S.settings.earnMode === 'fares' ? 'Full fares (before Uber fee)' : 'Earnings shown in the app') + '</label><div class="pre"><input class="inp bigin" id="f_amount" inputmode="decimal" placeholder="0" value="' + (e.amount || '') + '"><span>' + S.settings.cur + '</span></div></div>' +
-    '<div class="grid2"><div class="f"><label>Cash from riders</label><input class="inp" id="f_cash" inputmode="decimal" placeholder="0" value="' + (e.cash || '') + '"></div>' +
-    '<div class="f"><label>Tips</label><input class="inp" id="f_tips" inputmode="decimal" placeholder="0" value="' + (e.tips || '') + '"></div></div>' +
+    (plats.length > 1 ? '<div class="chips">' + plats.map(function (p) { return '<button class="chip ' + (form.platform === p ? 'on' : '') + '" data-plat="' + esc(p) + '">' + esc(p) + '</button>'; }).join('') + '</div>' : '') +
+    '<div class="f"><label>Total in the ' + esc(form.platform) + ' app</label><div class="pre"><input class="inp bigin" id="f_amount" inputmode="decimal" placeholder="0" value="' + (e.amount || '') + '"><span>' + S.settings.cur + '</span></div>' +
+    '<div class="help">The full amount the app shows. Cash and tips are already in it.</div></div>' +
+    '<div class="f"><label>Of that, cash from riders</label><div class="pre"><input class="inp" id="f_cash" inputmode="decimal" placeholder="0" value="' + (e.cash || '') + '"><span>' + S.settings.cur + '</span></div>' +
+    '<div class="help">Only a note of how much you already have in your pocket. It does not change the total.</div></div>' +
     '<div class="f"><label>Date</label><input class="inp" id="f_date" type="date" value="' + e.date + '"></div>' +
-    '<div class="grid3"><div class="f"><label>Trips</label><input class="inp" id="f_trips" inputmode="numeric" placeholder="0" value="' + (e.trips || '') + '"></div>' +
-    '<div class="f"><label>Hours</label><input class="inp" id="f_hours" inputmode="decimal" placeholder="0" value="' + (e.hours ? fmtN(num(e.hours), 1).replace(/,0$/, '') : '') + '"></div>' +
+    '<details class="more"' + (hasMore ? ' open' : '') + '><summary>+ More (optional): tips, trips, hours, km, note</summary>' +
+    '<div class="grid2" style="margin-top:8px"><div class="f"><label>Of that, tips</label><input class="inp" id="f_tips" inputmode="decimal" placeholder="0" value="' + (e.tips || '') + '"></div>' +
+    '<div class="f"><label>Trips</label><input class="inp" id="f_trips" inputmode="numeric" placeholder="0" value="' + (e.trips || '') + '"></div></div>' +
+    '<div class="grid2"><div class="f"><label>Hours</label><input class="inp" id="f_hours" inputmode="decimal" placeholder="0" value="' + (e.hours ? fmtN(num(e.hours), 1).replace(/,0$/, '') : '') + '"></div>' +
     '<div class="f"><label>Km driven</label><input class="inp" id="f_km" inputmode="decimal" placeholder="0" value="' + (e.km || '') + '"></div></div>' +
-    '<details class="more"' + (hasMore ? ' open' : '') + '><summary>+ Bonus, days and note</summary><div class="grid2" style="margin-top:8px"><div class="f"><label>Bonus / promotions</label><input class="inp" id="f_bonus" inputmode="decimal" placeholder="0" value="' + (e.bonus || '') + '"></div>' +
-    '<div class="f"><label>Days in this entry</label><input class="inp" id="f_days" inputmode="numeric" placeholder="1" value="' + (daysOf(e) > 1 ? daysOf(e) : '') + '"></div></div>' +
-    '<div class="f"><label>Note</label><input class="inp" id="f_note" value="' + esc(e.note || '') + '"></div><div class="help">Days: put 6 if this is a whole week of 6 work days, so averages stay right.</div></details>' +
-    '<div class="help" style="margin-bottom:12px">Cash from riders is the cash already in your pocket. Enter one line per day, or one per week from your fleet statement. Trips, hours and km are optional.</div>' +
-    '<button class="btn pri block" data-act="saveInc">Save</button>';
+    '<div class="grid2"><div class="f"><label>Days in this entry</label><input class="inp" id="f_days" inputmode="numeric" placeholder="1" value="' + (daysOf(e) > 1 ? daysOf(e) : '') + '"></div>' +
+    '<div class="f"><label>Note</label><input class="inp" id="f_note" value="' + esc(e.note || '') + '"></div></div>' +
+    '<div class="help">Tips are only noted, like cash. Days: put 6 if this one entry is a whole week of 6 work days.</div></details>' +
+    '<button class="btn pri block" data-act="saveInc" style="margin-top:12px">Save</button>';
   openSheet(h);
   if (!e.id) setTimeout(function () { var i = document.getElementById('f_amount'); if (i) i.focus(); }, 280);
 }
 function expenseForm(x, cat) {
   var e = x || { date: today(), cat: cat || 'fuel' };
   form = { kind: 'exp', id: e.id || null, cat: e.cat };
-  var h = '<div class="sh-title"><h2>' + (e.id ? 'Edit expense' : 'Add expense') + '</h2>' + (e.id ? '<button class="iconbtn" data-act="delExp" data-id="' + e.id + '" style="color:var(--red)">' + icon('trash') + '</button>' : '') + '</div>' +
-    catChips(form.cat) +
-    '<div class="f"><label>Amount</label><div class="pre"><input class="inp bigin" id="f_amount" inputmode="decimal" placeholder="0" value="' + (e.amount || '') + '"><span>' + S.settings.cur + '</span></div></div>' +
-    '<div id="fuelBox" style="' + (form.cat === 'fuel' ? '' : 'display:none') + '"><div class="grid2"><div class="f"><label>Litres (optional)</label><input class="inp" id="f_liters" inputmode="decimal" placeholder="0" value="' + (e.liters || '') + '"></div>' +
-    '<div class="f"><label>Km on the clock (optional)</label><input class="inp" id="f_odo" inputmode="numeric" placeholder="e.g. 152300" value="' + (e.odo || '') + '"></div></div><div class="help" style="margin:-6px 2px 12px">Fill up to full and enter the km on the clock each time, and the app works out how much fuel your car uses.</div></div>' +
+  var isFuel = form.cat === 'fuel' && !x && cat === 'fuel';
+  var h = '<div class="sh-title"><h2>' + (e.id ? (e.cat === 'fuel' ? 'Edit fuel' : 'Edit expense') : isFuel ? 'Add fuel' : 'Add expense') + '</h2>' + (e.id ? '<button class="iconbtn" data-act="delExp" data-id="' + e.id + '" style="color:var(--red)">' + icon('trash') + '</button>' : '') + '</div>' +
+    (isFuel ? '' : catChips(form.cat)) +
+    '<div class="f"><label>Amount</label><div class="pre"><input class="inp bigin" id="f_amount" inputmode="decimal" placeholder="0" value="' + (e.amount || '') + '"><span>' + S.settings.cur + '</span></div>' +
+    '<div class="help" id="expHelp">' + expHelp(form.cat) + '</div></div>' +
+    '<div id="fuelBox" style="' + (form.cat === 'fuel' ? '' : 'display:none') + '">' +
+    '<div class="switch" style="padding-top:0"><span class="small">Paid with the fleet fuel card<div class="tiny mut">The fleet takes it from your payout. Turn off if you paid it yourself.</div></span><button class="tg ' + (fuelCard(e) ? 'on' : '') + '" id="f_card" data-act="tgCard"></button></div>' +
+    '<details class="more"' + (e.liters || e.odo ? ' open' : '') + '><summary>+ Litres and km (optional)</summary><div class="grid2" style="margin-top:8px"><div class="f"><label>Litres (optional)</label><input class="inp" id="f_liters" inputmode="decimal" placeholder="0" value="' + (e.liters || '') + '"></div>' +
+    '<div class="f"><label>Km on the clock (optional)</label><input class="inp" id="f_odo" inputmode="numeric" placeholder="e.g. 152300" value="' + (e.odo || '') + '"></div></div><div class="help" style="margin:-6px 2px 12px">Fill up to full and enter the km on the clock each time, and the app works out how much fuel your car uses.</div></details></div>' +
     '<div class="grid2"><div class="f"><label>Date</label><input class="inp" id="f_date" type="date" value="' + e.date + '"></div>' +
     '<div class="f"><label>Note</label><input class="inp" id="f_note" value="' + esc(e.note || '') + '"></div></div>' +
     (e.id ? '' : '<div class="switch"><span class="small">Repeat this cost regularly<div class="tiny mut">Like rent: it will be counted automatically</div></span><button class="tg" id="f_rep" data-act="tgRep"></button></div><div id="repBox" style="display:none">' + repFields({ every: 'week', day: pd(e.date).getDay() }) + '</div>') +
     '<button class="btn pri block" data-act="saveExp" style="margin-top:6px">Save</button>';
   openSheet(h);
+  if (!e.id) setTimeout(function () { var i = document.getElementById('f_amount'); if (i) i.focus(); }, 280);
 }
 function catChips(sel) {
-  var w = [], l = [];
-  Object.keys(CATS).forEach(function (k) { (CATS[k].w ? w : l).push('<button class="chip ' + (sel === k ? 'on' : '') + '" data-cat="' + k + '">' + icon(CATS[k].i) + CATS[k].n + '</button>'); });
-  return '<div class="tiny mut" style="margin:0 2px 4px">Work costs</div><div class="chips">' + w.join('') + '</div><div class="tiny mut" style="margin:0 2px 4px">Living costs</div><div class="chips">' + l.join('') + '</div>';
+  return '<div class="chips">' + Object.keys(CATS).map(function (k) { return '<button class="chip ' + (sel === k ? 'on' : '') + '" data-cat="' + k + '">' + icon(CATS[k].i) + CATS[k].n + '</button>'; }).join('') + '</div>';
+}
+function expHelp(cat) {
+  if (cat === 'fuel') return 'Comes off this week\'s earnings. On the fleet card it is also taken from your payout.';
+  return 'Comes off this week\'s earnings, so your net stays right.';
 }
 function repFields(r) {
   return '<div class="seg" id="repEvery">' + ['day', 'week', 'month'].map(function (v) { return '<button data-every="' + v + '" class="' + (r.every === v ? 'on' : '') + '">' + { day: 'Daily', week: 'Weekly', month: 'Monthly' }[v] + '</button>'; }).join('') + '</div>' +
@@ -945,11 +1053,11 @@ function readRep() {
 
 function addMenu() {
   openSheet('<div class="sh-title"><h2>Add</h2></div><div class="group">' +
-    '<button class="item" data-act="addInc"><span class="ic g">' + icon('coins') + '</span><span class="mid"><div class="t1">Earnings</div><div class="t2">Money from Uber, Bolt or other apps</div></span></button>' +
-    '<button class="item" data-act="addFuel"><span class="ic a">' + icon('fuel') + '</span><span class="mid"><div class="t1">Fuel</div><div class="t2">With litres and km for fuel use stats</div></span></button>' +
-    '<button class="item" data-act="addExp"><span class="ic r">' + icon('wallet') + '</span><span class="mid"><div class="t1">Expense</div><div class="t2">Car wash, repairs, food, anything</div></span></button>' +
-    '<button class="item" data-act="addPay"><span class="ic g">' + icon('bank') + '</span><span class="mid"><div class="t1">Fleet payout</div><div class="t2">What the fleet sent you for a week</div></span></button>' +
-    '<button class="item" data-act="addRec"><span class="ic b">' + icon('repeat') + '</span><span class="mid"><div class="t1">Regular cost</div><div class="t2">Car rent, room rent, phone: counted automatically</div></span></button></div>');
+    '<button class="item" data-act="addInc"><span class="ic g">' + icon('coins') + '</span><span class="mid"><div class="t1">Earnings</div><div class="t2">The total the Uber app shows, and how much was cash</div></span></button>' +
+    '<button class="item" data-act="addFuel"><span class="ic a">' + icon('fuel') + '</span><span class="mid"><div class="t1">Fuel</div><div class="t2">Fleet card or paid yourself</div></span></button>' +
+    '<button class="item" data-act="addExp"><span class="ic r">' + icon('wallet') + '</span><span class="mid"><div class="t1">Expense</div><div class="t2">Car wash, repairs, food, anything. Comes off this week</div></span></button>' +
+    '<button class="item" data-act="addPay"><span class="ic g">' + icon('bank') + '</span><span class="mid"><div class="t1">Fleet payout</div><div class="t2">Type what the fleet sent you</div></span></button>' +
+    '<button class="item" data-act="addRec"><span class="ic b">' + icon('repeat') + '</span><span class="mid"><div class="t1">Regular cost</div><div class="t2">Something that repeats: counted automatically</div></span></button></div>');
 }
 
 /* weekly fleet payout */
@@ -962,17 +1070,16 @@ function payoutForm(p, wk) {
   if (weeks.indexOf(wk) < 0) weeks.push(wk);
   if (!p && payoutOf(wk)) p = payoutOf(wk);
   form = { kind: 'pay', id: p ? p.id : null, week: wk, incId: p ? p.incId : null };
-  var lf = lastFleet(), fl = p ? (hasFleet(p) ? p.fleet : '') : (lf !== null ? lf : '');
+  /* older payouts kept what you typed the fleet took; new ones work it out from car rent, fleet fee and fuel */
+  form.fleet = p && hasFleet(p) ? p.fleet : null;
   var pdD = paydayOf(wk), dDef = p && p.date ? p.date : pdD <= today() ? pdD : today();
   var h = '<div class="sh-title"><h2>' + (p ? 'Edit fleet payout' : 'Fleet payout') + '</h2>' + (p ? '<button class="iconbtn" data-act="delPay" data-id="' + p.id + '" style="color:var(--red)">' + icon('trash') + '</button>' : '') + '</div>' +
     '<label class="lbl2">Which week</label><div class="chips scroll">' + weeks.map(function (w) { return '<button class="chip ' + (w === wk ? 'on' : '') + (payoutOf(w) ? ' done' : '') + '" data-pweek="' + w + '">' + shortRange(w, addD(w, 6)) + '</button>'; }).join('') + '</div>' +
     '<div id="payWk">' + payWeekHtml(wk, p) + '</div>' +
-    '<div class="f"><label>What the fleet took</label><div class="pre"><input class="inp" id="p_fleet" data-pay="1" inputmode="decimal" placeholder="Automatic" value="' + fl + '"><span>' + S.settings.cur + '</span></div>' +
-    '<div class="help">From your fleet statement. It counts as a partner fee for this week. Any partner fee from Settings is not counted for this week, so nothing counts twice. Leave empty to use Settings.</div></div>' +
-    '<div class="f"><label>Amount you received</label><div class="pre"><input class="inp bigin" id="p_rec" data-pay="1" inputmode="decimal" placeholder="0" value="' + (p ? p.received : '') + '"><span>' + S.settings.cur + '</span></div></div>' +
-    '<div class="grid2"><div class="f"><label>Date received</label><input class="inp" id="p_date" type="date" value="' + dDef + '"></div>' +
-    '<div class="f"><label>Note</label><input class="inp" id="p_note" placeholder="Optional" value="' + esc(p && p.note ? p.note : '') + '"></div></div>' +
+    '<div class="f"><label>How much the fleet sent you</label><div class="pre"><input class="inp bigin" id="p_rec" data-pay="1" inputmode="decimal" placeholder="0" value="' + (p ? p.received : '') + '"><span>' + S.settings.cur + '</span></div></div>' +
     '<div id="payRes"></div>' +
+    '<details class="more"><summary>+ Date and note</summary><div class="grid2" style="margin-top:8px"><div class="f"><label>Date received</label><input class="inp" id="p_date" type="date" value="' + dDef + '"></div>' +
+    '<div class="f"><label>Note</label><input class="inp" id="p_note" placeholder="Optional" value="' + esc(p && p.note ? p.note : '') + '"></div></div></details>' +
     '<button class="btn pri block" data-act="savePay" style="margin-top:6px">Save</button>';
   openSheet(h);
   payPreview();
@@ -983,7 +1090,7 @@ function payWeekHtml(wk, p) {
   if (payManual(wk, form.incId)) {
     var x = form.incId ? find(S.income, form.incId) : null;
     return '<div class="note">No earnings saved for this week. Type the totals from your fleet statement. They are saved as earnings too, so stats and estimates work.</div>' +
-      '<div class="grid2"><div class="f"><label>Week earnings</label><input class="inp" id="p_earn" data-pay="1" inputmode="decimal" placeholder="0" value="' + (x ? fmtN(earnOf(x)).replace(/,00$/, '').replace(/ /g, '') : p && p.earn ? p.earn : '') + '"></div>' +
+      '<div class="grid2"><div class="f"><label>Week total (Uber)</label><input class="inp" id="p_earn" data-pay="1" inputmode="decimal" placeholder="0" value="' + (x ? fmtN(earnOf(x)).replace(/,00$/, '').replace(/ /g, '') : p && p.earn ? p.earn : '') + '"></div>' +
       '<div class="f"><label>Cash from riders</label><input class="inp" id="p_cash" data-pay="1" inputmode="decimal" placeholder="0" value="' + (x ? num(x.cash) || '' : p && p.cash ? p.cash : '') + '"></div></div>' +
       '<div class="f"><label>Days you worked that week</label><input class="inp" id="p_days" inputmode="numeric" value="' + (x ? daysOf(x) : S.settings.workDays.length) + '"></div>';
   }
@@ -1002,22 +1109,22 @@ function pickPayWeek(wk) {
 /* live check: expected vs received */
 function payPreview() {
   var box = document.getElementById('payRes'); if (!box) return;
-  var wk = form.week, fS = val('p_fleet').trim(), fleet = fS === '' ? null : num(fS), W;
+  var wk = form.week, fleet = form.fleet, W;
   if (document.getElementById('p_earn')) W = expOf(wk, num(val('p_earn')), num(val('p_cash')), fleet);
   else W = weekInfo(wk, fleet);
-  var h = '<ul class="wf">' + li('Earnings that week', W.gross, 'tot') + li('Cash from riders (already yours)', -W.cash);
+  var h = '<div class="eyebrow" style="margin-bottom:4px">What the fleet should send</div><ul class="wf">' + li('Earned (Uber total)', W.gross, 'tot') + li('Cash from riders (you already have it)', -W.cash);
   if (W.typed) h += li('What the fleet took', -W.fleet);
   else {
-    if (W.partner) h += li('Partner fee ' + fmtN(num(S.settings.partnerPct), 1) + '%', -W.partner);
+    if (W.partner) h += li('Fleet fee ' + fmtN(num(S.settings.partnerPct), 1) + '%', -W.partner);
     W.items.forEach(function (e) { h += li(esc(e.name || (CATS[e.cat] || CATS.other).n), -e.amount); });
-    if (!W.partner && !W.items.length) h += '<li><span class="m">No fleet fees set. Type what the fleet took above.</span><span></span></li>';
   }
+  if (W.fuel) h += li('Fuel on the fleet card', -W.fuel);
   if (W.tax) h += li('Tax / ZUS the fleet pays', -W.tax);
-  h += li('Expected payout', W.expected, 'tot final') + '</ul>';
+  h += li('Fleet should send', W.expected, 'tot final') + '</ul>';
   var rS = val('p_rec').trim();
   if (rS !== '') {
     var dw = diffWords(num(rS) - W.expected);
-    h += '<div class="dw big2 ' + dw.c + '">' + icon(dw.i) + '<span>' + dw.t + '</span></div>';
+    h += '<div class="dw big2 ' + dw.c + '">' + icon(dw.i) + '<span>' + dw.t + '</span></div>' + haveList(W, num(rS));
   }
   box.innerHTML = '<div class="card flat">' + h + '</div>';
 }
@@ -1038,7 +1145,6 @@ function savePayout() {
     }
   }
   p.week = wk; p.received = num(rS); p.date = val('p_date') || today(); p.note = val('p_note').trim();
-  var fS = val('p_fleet').trim(); if (fS !== '') p.fleet = num(fS); else delete p.fleet;
   if (!form.id) S.payouts.push(p);
   var W = weekInfo(wk);
   done(diffWords(p.received - W.expected).t);
@@ -1094,7 +1200,7 @@ document.addEventListener('click', function (ev) {
   if (el.hasAttribute('data-hist')) { ui.hist = el.getAttribute('data-hist'); ui.histN = 40; $view.className = 'anim'; render(); return; }
   if (el.hasAttribute('data-per')) { ui.per = el.getAttribute('data-per'); ui.off = 0; render(); return; }
   if (el.hasAttribute('data-plat')) { form.platform = el.getAttribute('data-plat'); swapOn(el, '[data-plat]'); return; }
-  if (el.hasAttribute('data-cat')) { form.cat = el.getAttribute('data-cat'); swapOn(el, '[data-cat]'); var fb = document.getElementById('fuelBox'); if (fb) fb.style.display = form.cat === 'fuel' ? '' : 'none'; return; }
+  if (el.hasAttribute('data-cat')) { form.cat = el.getAttribute('data-cat'); swapOn(el, '[data-cat]'); var fb = document.getElementById('fuelBox'); if (fb) fb.style.display = form.cat === 'fuel' ? '' : 'none'; var eh = document.getElementById('expHelp'); if (eh) eh.textContent = expHelp(form.cat); return; }
   if (el.hasAttribute('data-every')) { form.every = el.getAttribute('data-every'); swapOn(el, '[data-every]'); document.getElementById('repDayW').style.display = form.every === 'week' ? '' : 'none'; document.getElementById('repDayM').style.display = form.every === 'month' ? '' : 'none'; if (form.every === 'week' && (form.day === undefined || form.day > 6)) form.day = 1; return; }
   if (el.hasAttribute('data-rday')) { form.day = +el.getAttribute('data-rday'); swapOn(el, '[data-rday]'); return; }
   if (el.hasAttribute('data-wd')) { el.classList.toggle('on'); return; }
@@ -1105,7 +1211,15 @@ document.addEventListener('click', function (ev) {
     case 'add': addMenu(); break;
     case 'addInc': incomeForm(); break;
     case 'addFuel': expenseForm(null, 'fuel'); break;
-    case 'addExp': expenseForm(null, 'food'); break;
+    case 'addExp': expenseForm(null, 'wash'); break;
+    case 'tgCard': el.classList.toggle('on'); break;
+    case 'addApp': {
+      var nm = val('f_app').trim().slice(0, 24);
+      if (!nm) { toast('Type the app name'); break; }
+      var A = apps().slice(); if (A.some(function (q) { return q.toLowerCase() === nm.toLowerCase(); })) { toast('Already in the list'); break; }
+      A.push(nm); S.settings.apps = A; save(); render(); openSheet(appsSheet()); toast(nm + ' added'); break;
+    }
+    case 'delApp': { var A2 = apps().slice(); A2.splice(+el.getAttribute('data-v'), 1); S.settings.apps = A2; save(); render(); openSheet(appsSheet()); break; }
     case 'addRec': recForm(); break;
     case 'addPay': payoutForm(null, el.getAttribute('data-week')); break;
     case 'editPay': payoutForm(find(S.payouts, id)); break;
@@ -1171,12 +1285,13 @@ function del(arr, id) { for (var i = 0; i < arr.length; i++) if (arr[i].id === i
 function done(msg) { save(); closeSheet(); render(); toast(msg); vibrate(); }
 
 function saveInc() {
-  var amount = num(val('f_amount')), tips = num(val('f_tips')), bonus = num(val('f_bonus'));
-  if (!amount && !tips && !bonus) { toast('Enter the amount'); return; }
+  var amount = num(val('f_amount')), tips = num(val('f_tips')), cash = num(val('f_cash'));
+  if (!amount) { toast('Enter the total from the app'); return; }
+  if (cash > amount) { toast('Cash is part of the total, so it cannot be more than the total'); return; }
   var x = form.id ? find(S.income, form.id) : { id: uid(), ts: Date.now() };
-  x.platform = form.platform; x.amount = amount; x.tips = tips; x.bonus = bonus;
+  x.platform = form.platform; x.amount = amount; x.tips = tips; x.bonus = 0;
   x.date = val('f_date') || today(); x.trips = num(val('f_trips')); x.hours = num(val('f_hours')); x.km = num(val('f_km')); x.note = val('f_note').trim();
-  x.cash = num(val('f_cash'));
+  x.cash = cash;
   var nd = Math.round(num(val('f_days'))); if (nd > 1) x.days = Math.min(7, nd); else delete x.days;
   if (!form.id) S.income.push(x);
   S.lastPlatform = form.platform;
@@ -1194,7 +1309,10 @@ function saveExp() {
   }
   var x = form.id ? find(S.expenses, form.id) : { id: uid(), ts: Date.now() };
   x.cat = form.cat; x.amount = amount; x.date = val('f_date') || today(); x.note = val('f_note').trim();
-  if (form.cat === 'fuel') { x.liters = num(val('f_liters')); x.odo = num(val('f_odo')); } else { delete x.liters; delete x.odo; }
+  if (form.cat === 'fuel') {
+    x.liters = num(val('f_liters')); x.odo = num(val('f_odo'));
+    var cd = document.getElementById('f_card'); x.card = !cd || cd.classList.contains('on');
+  } else { delete x.liters; delete x.odo; delete x.card; }
   if (!form.id) S.expenses.push(x);
   done(form.id ? 'Updated' : 'Expense saved');
 }
@@ -1212,6 +1330,10 @@ function saveRec() {
 function saveSet(k) {
   var v = val('sv');
   if (k === 'remindTime') { S.settings.remindTime = v || '22:00'; save(); syncReminder(); }
+  else if (k === 'carRent' || k === 'fleetFee') {
+    var n0 = num(v); if (n0 < 0) { toast('Enter 0 or more'); return; }
+    setWeeklyCost(k === 'carRent' ? 'carrent' : 'partner', n0); save();
+  }
   else {
     var n = num(v);
     if (k === 'avgDays') n = Math.max(3, Math.min(90, Math.round(n) || 14));
