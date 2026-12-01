@@ -1,7 +1,7 @@
 'use strict';
 /* DriveBook: simple earnings and costs tracker for ride-hailing drivers.
    All data lives on the phone (localStorage, mirrored to the Android app). */
-var VERSION = '1.3.0';
+var VERSION = '1.3.1';
 var KEY = 'drivebook.v1';
 var NATIVE = window.DBNative || null;
 
@@ -91,7 +91,11 @@ function pad(n) { return (n < 10 ? '0' : '') + n; }
 function ds(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
 function pd(s) { var p = s.split('-'); return new Date(+p[0], +p[1] - 1, +p[2]); }
 function addD(s, n) { var d = pd(s); d.setDate(d.getDate() + n); return ds(d); }
-function today() { return ds(new Date()); }
+/* Your work day starts at 04:00: until 4 in the morning it still counts as the day before.
+   So the week runs Monday 04:00 to the next Monday 04:00. */
+var DAY_START_H = 4;
+function bizDs(ts) { return ds(new Date(ts - DAY_START_H * 36e5)); }
+function today() { return bizDs(Date.now()); }
 function weekStart(s) { var d = pd(s); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return ds(d); }
 function monthStart(s) { return s.slice(0, 8) + '01'; }
 function monthEnd(s) { var d = pd(s); return ds(new Date(d.getFullYear(), d.getMonth() + 1, 0)); }
@@ -216,7 +220,7 @@ function grossOf(x) { return earnOf(x); }
 function daysOf(x) { var n = Math.round(num(x.days)); return n > 1 ? Math.min(n, 7) : 1; }
 /* hours online on a day, from the driving-limit sessions */
 function sesHours(d) {
-  var a = pd(d).getTime(), b = pd(addD(d, 1)).getTime(), now = Date.now(), t = 0;
+  var a = pd(d).getTime() + DAY_START_H * 36e5, b = pd(addD(d, 1)).getTime() + DAY_START_H * 36e5, now = Date.now(), t = 0;
   S.sessions.forEach(function (x) { var s = Math.max(a, x.start), e = Math.min(b, x.end || now); if (e > s) t += e - s; });
   return t / 36e5;
 }
@@ -417,11 +421,11 @@ function pace(perDay, daysPerWeek, varPerDay, weeks, livPerCal) {
 }
 
 /* ---------- UI plumbing ---------- */
-var tab = 'home', ui = { hist: 'all', histN: 40, per: 'month', off: 0 };
+var tab = 'home', ui = { hist: 'all', histN: 40, per: 'month', off: 0, wkOff: 0 };
 var $view = document.getElementById('view');
 function render() {
   document.documentElement.setAttribute('data-theme', S.settings.theme === 'light' ? 'light' : 'dark');
-  var f = { home: vHome, history: vHistory, stats: vStats, plan: vPlan, settings: vSettings }[tab] || vHome;
+  var f = { home: vHome, week: vWeek, history: vHistory, stats: vStats, plan: vPlan, settings: vSettings }[tab] || vHome;
   $view.innerHTML = f();
   var dock = document.querySelectorAll('#dock [data-tab]');
   for (var i = 0; i < dock.length; i++) dock[i].className = dock[i].getAttribute('data-tab') === tab ? 'on' : '';
@@ -511,7 +515,7 @@ function stat(k, v, cls) { return '<div class="st"><div class="k">' + k + '</div
 function vHome() {
   var t = today(), st = S.settings;
   var d = sum(t, t), ws = weekStart(t), w = sum(ws, t), m = sum(monthStart(t), t);
-  var dt = new Date(), hr = dt.getHours();
+  var dt = pd(t), hr = new Date().getHours(); /* dt is your work day (it starts at 04:00) */
   var h = '<div class="top"><div><div class="sub">' + WDL[dt.getDay()] + ', ' + dt.getDate() + ' ' + MONL[dt.getMonth()] + '</div><h1>' + (hr < 5 ? 'Good night' : hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening') + '</h1></div>' +
     '<button class="iconbtn" data-act="settings" aria-label="Settings"><i data-ic="gear"></i></button></div>';
 
@@ -529,8 +533,12 @@ function vHome() {
   } else h += '<div class="small mut" style="margin:6px 0 2px">Nothing added for today yet.</div>';
   h += '<div class="steps">' +
     step(todayInc.length > 0, '1. Uber total and cash', todayInc.length ? money0(d.gross) + ' total, ' + money0(d.cash) + ' of it in cash' : 'Type the total the Uber app shows for today, and how much of it was cash', todayInc.length ? 'editInc' : 'addInc', todayInc.length ? todayInc[todayInc.length - 1].id : '', todayInc.length ? 'Edit' : 'Add') +
-    step(todayExp.length > 0, '2. Fuel or other costs', todayExp.length ? todayExp.length + (todayExp.length === 1 ? ' cost, ' : ' costs, ') + money0(expT) : 'Only if you filled up or paid for something today', '', '', '') +
+    step(todayExp.length > 0, '2. Fuel or other costs', todayExp.length ? todayExp.length + (todayExp.length === 1 ? ' cost, ' : ' costs, ') + money0(expT) + '. Tap one to change it.' : 'Only if you filled up or paid for something today', '', '', '') +
     '</div>' +
+    (todayExp.length ? '<div class="wcosts">' + todayExp.map(function (e) {
+      var c = CATS[e.cat] || CATS.other;
+      return '<button class="wcost" data-act="editExp" data-id="' + e.id + '">' + icon(c.i) + c.n + ' <b>-' + money0(num(e.amount)) + '</b>' + icon('edit') + '</button>';
+    }).join('') + '</div>' : '') +
     '<div class="qa"><button data-act="addInc">' + icon('coins') + 'Earnings</button><button data-act="addFuel">' + icon('fuel') + 'Fuel</button><button data-act="addExp">' + icon('wallet') + 'Expense</button></div></div>';
 
   /* this week: earnings minus every cost = net */
@@ -539,7 +547,7 @@ function vHome() {
     '<ul class="wf">' + WB.L.map(function (l) { return li(l[0], l[1], l[2]); }).join('') + li('Net (yours)', WB.net, 'tot final') + '</ul>' +
     '<div class="grid2" style="margin-top:12px">' + mini('Cash in hand', money0(WB.W.cash)) + mini('Fleet sends ' + payLabel(paydayOf(ws), true), money0(WB.W.expected), WB.W.expected < 0 ? 'neg' : '') + '</div>' +
     '<div class="tiny mut" style="margin-top:8px">Cash in hand is part of the total, not extra. Fleet sends = total - cash - car rent - fleet fee - fuel on the card.</div>' +
-    weekBars(ws) + '</div>';
+    weekBars(ws) + '<button class="btn block" data-tab="week" style="margin-top:12px">' + icon('edit') + 'Open the week and edit days</button></div>';
 
   h += payoutCard();
   h += limitCard();
@@ -611,6 +619,71 @@ function haveList(W, received) {
     (W.own ? li('Costs you paid yourself', -W.own) + li('You actually have', keep, 'tot final') : '') + '</ul>';
 }
 function payLabel(d, short) { var x = pd(d); return (short ? WD : WDL)[x.getDay()] + ' ' + x.getDate() + (short ? '' : ' ' + MON[x.getMonth()]); }
+
+/* ---------- Week: all 7 days on one page, each day editable ---------- */
+function weekOf() { return addD(weekStart(today()), 7 * (ui.wkOff || 0)); }
+function dayInc(d) { return S.income.filter(function (x) { return x.date === d; }); }
+function vWeek() {
+  var t = today(), ws = weekOf(), we = addD(ws, 6), off = ui.wkOff || 0;
+  var label = off === 0 ? 'This week' : off === -1 ? 'Last week' : shortRange(ws, we);
+  var h = '<div class="top"><div><h1>Week</h1><div class="sub">Mon ' + pd(ws).getDate() + ' ' + MON[pd(ws).getMonth()] + ' 04:00 to Mon ' + pd(addD(ws, 7)).getDate() + ' ' + MON[pd(addD(ws, 7)).getMonth()] + ' 04:00</div></div></div>';
+  h += '<div class="pager"><button class="iconbtn" data-act="wkPrev" aria-label="Week before">' + icon('left') + '</button><b>' + label + '</b><button class="iconbtn" data-act="wkNext" aria-label="Week after"' + (off >= 0 ? ' style="opacity:.3" disabled' : '') + '>' + icon('right') + '</button></div>';
+  h += '<div id="wkSum">' + weekSumHtml(ws) + '</div>';
+  h += '<div class="sect row"><b>Days</b><span class="tiny mut">Type the Uber total and the cash for each day</span></div><div class="wdays">';
+  for (var i = 0; i < 7; i++) {
+    var d = addD(ws, i), inc = dayInc(d), fut = d > t;
+    var exp = S.expenses.filter(function (e) { return e.date === d; });
+    h += '<div class="wday' + (d === t ? ' now' : '') + (fut ? ' fut' : '') + '"><div class="wdh"><b>' + WDL[pd(d).getDay()] + '</b><small>' + pd(d).getDate() + ' ' + MON[pd(d).getMonth()] + '</small>' + (d === t ? '<span class="pill g">Today</span>' : '') + '</div>';
+    if (inc.length <= 1 && (!inc.length || daysOf(inc[0]) === 1)) {
+      var x = inc[0] || {};
+      h += '<div class="wdin"><label><span>Uber total</span><input class="inp" inputmode="decimal" placeholder="0" data-wday="' + d + '" data-f="amount" value="' + (num(x.amount) || '') + '"' + (fut ? ' disabled' : '') + '></label>' +
+        '<label><span>Of it cash</span><input class="inp" inputmode="decimal" placeholder="0" data-wday="' + d + '" data-f="cash" value="' + (num(x.cash) || '') + '"' + (fut ? ' disabled' : '') + '></label></div>';
+    } else {
+      h += '<div class="small mut" style="margin:4px 0">Several entries this day:</div>' + inc.map(function (y) {
+        return '<button class="wcost pos" data-act="editInc" data-id="' + y.id + '">' + esc(y.platform || 'Uber') + (daysOf(y) > 1 ? ' (' + daysOf(y) + ' days)' : '') + ' ' + money0(grossOf(y)) + (num(y.cash) ? ', cash ' + money0(num(y.cash)) : '') + '</button>';
+      }).join('');
+    }
+    if (!fut) {
+      h += '<div class="wcosts">' + exp.map(function (e) {
+        var c = CATS[e.cat] || CATS.other;
+        return '<button class="wcost" data-act="editExp" data-id="' + e.id + '">' + icon(c.i) + c.n + (e.cat === 'fuel' && !fuelCard(e) ? ' (own)' : '') + ' <b>-' + money0(num(e.amount)) + '</b></button>';
+      }).join('') + '<button class="wcost add" data-act="addCostDay" data-d="' + d + '">' + icon('plus') + 'Cost</button></div>';
+    }
+    h += '</div>';
+  }
+  h += '</div>';
+  return h;
+}
+/* the week's summary, payout included; refreshed without redrawing the inputs */
+function weekSumHtml(ws) {
+  var WB = weekBreak(ws), t = today(), past = addD(ws, 6) < t, p = payoutOf(ws);
+  var h = '<div class="card"><ul class="wf">' + WB.L.map(function (l) { return li(l[0], l[1], l[2]); }).join('') + li('Net (yours)', WB.net, 'tot final') + '</ul>' +
+    '<div class="grid2" style="margin-top:12px">' + mini('Cash in hand', money0(WB.W.cash)) + mini('Fleet should send', money0(WB.W.expected), WB.W.expected < 0 ? 'neg' : '') + '</div>';
+  if (p) {
+    var dw = diffWords(num(p.received) - WB.W.expected);
+    h += '<div class="dw ' + dw.c + '" style="margin-top:12px">' + icon(dw.i) + '<span>Fleet sent ' + money0(num(p.received)) + '. ' + dw.t + '</span></div>' + haveList(WB.W, num(p.received)) +
+      '<button class="btn block" data-act="editPay" data-id="' + p.id + '" style="margin-top:10px">' + icon('edit') + 'Edit payout</button>';
+  } else if (past) h += '<button class="btn pri block" data-act="addPay" data-week="' + ws + '" style="margin-top:12px">' + icon('plus') + 'Add what the fleet sent</button>';
+  else h += '<div class="tiny mut" style="margin-top:8px">Paid on ' + payLabel(paydayOf(ws)) + '.</div>';
+  return h + '</div>';
+}
+/* save one field of a day typed on the Week page */
+function saveDayField(d, f, v) {
+  var inc = dayInc(d);
+  if (inc.length > 1 || (inc.length === 1 && daysOf(inc[0]) > 1)) return;
+  var x = inc[0], n = num(v);
+  if (!x) {
+    if (!n) return;
+    x = { id: uid(), ts: Date.now(), platform: apps()[0], date: d, amount: 0, cash: 0, tips: 0, bonus: 0, trips: 0, hours: 0, km: 0, note: '' };
+    S.income.push(x);
+  }
+  x[f] = n;
+  if (num(x.cash) > num(x.amount) && num(x.amount) > 0) toast('Cash is part of the total, so it should not be more than the total');
+  /* both empty and nothing else on it: remove the day */
+  if (!num(x.amount) && !num(x.cash) && !num(x.trips) && !num(x.hours) && !num(x.km) && !num(x.tips) && !x.note) del(S.income, x.id);
+  save();
+  var box = document.getElementById('wkSum'); if (box) { box.innerHTML = weekSumHtml(weekOf()); fillIcons(box); }
+}
 
 /* ---------- History ---------- */
 function entries() {
@@ -708,7 +781,7 @@ function vStats() {
   var P = period(), t = today();
   var end = P.b > t ? t : P.b; // regular costs only up to today
   var r = sum(P.a, end < P.a ? P.a : end);
-  var h = '<div class="top"><div><h1>Stats</h1><div class="sub">Where the money comes from and goes</div></div></div>';
+  var h = '<div class="top"><div><h1>Stats</h1><div class="sub">Where the money comes from and goes</div></div><button class="btn sm" data-tab="plan">' + icon('target') + 'Plan</button></div>';
   h += '<div class="seg">' + ['week', 'month', 'year', 'all'].map(function (p) { return '<button data-per="' + p + '" class="' + (ui.per === p ? 'on' : '') + '">' + { week: 'Week', month: 'Month', year: 'Year', all: 'All' }[p] + '</button>'; }).join('') + '</div>';
   h += '<div class="pager">' + (ui.per !== 'all' ? '<button class="iconbtn" data-act="prev">' + icon('left') + '</button>' : '<span></span>') + '<b>' + P.label + '</b>' + (ui.per !== 'all' ? '<button class="iconbtn" data-act="next" ' + (ui.off >= 0 ? 'style="opacity:.3" disabled' : '') + '>' + icon('right') + '</button>' : '<span></span>') + '</div>';
 
@@ -1213,6 +1286,9 @@ document.addEventListener('click', function (ev) {
     case 'addFuel': expenseForm(null, 'fuel'); break;
     case 'addExp': expenseForm(null, 'wash'); break;
     case 'tgCard': el.classList.toggle('on'); break;
+    case 'wkPrev': ui.wkOff = (ui.wkOff || 0) - 1; render(); break;
+    case 'wkNext': if ((ui.wkOff || 0) < 0) { ui.wkOff++; render(); } break;
+    case 'addCostDay': expenseForm({ date: el.getAttribute('data-d'), cat: 'fuel' }); break;
     case 'addApp': {
       var nm = val('f_app').trim().slice(0, 24);
       if (!nm) { toast('Type the app name'); break; }
@@ -1277,6 +1353,7 @@ document.addEventListener('input', function (ev) {
   if (k) { calc[k] = ev.target.value; var o = document.getElementById('calcOut'); if (o) o.innerHTML = calcOut(); }
 });
 document.addEventListener('change', function (ev) {
+  if (ev.target.hasAttribute && ev.target.hasAttribute('data-wday')) { saveDayField(ev.target.getAttribute('data-wday'), ev.target.getAttribute('data-f'), ev.target.value); return; }
   if (ev.target.id === 'fileIn' && ev.target.files && ev.target.files[0]) restoreFile(ev.target.files[0]);
 });
 function swapOn(el, sel) { var all = el.parentNode.querySelectorAll(sel); for (var i = 0; i < all.length; i++) all[i].classList.remove('on'); el.classList.add('on'); }
@@ -1395,7 +1472,7 @@ function closeSession() { var now = Date.now(); S.sessions.forEach(function (x) 
 function endShift() {
   var L = limitState();
   closeSession();
-  var d = ds(new Date(L.blockStart || Date.now()));
+  var d = bizDs(L.blockStart || Date.now());
   var ex = null; S.income.forEach(function (x) { if (x.date === d && !num(x.hours)) ex = x; });
   incomeForm(ex || { date: d, platform: S.lastPlatform || 'Uber' });
   document.getElementById('f_hours').value = fmtN(Math.round(L.used / 36e5 * 10) / 10, 1).replace(/,0$/, '');
@@ -1406,7 +1483,7 @@ function hoursLog() {
   var h = '<div class="sh-title"><h2>Driving times</h2></div><div class="small mut" style="margin-bottom:10px">Forgot to tap Go online or Break? Fix the times here. Counted now: ' + hm(L.used) + ' of 12 h.</div>';
   if (!ss.length) h += '<div class="empty">No driving times yet.</div>';
   ss.forEach(function (x) {
-    h += '<button class="item" data-act="editSes" data-id="' + x.id + '"><span class="ic g">' + icon('clock') + '</span><span class="mid"><div class="t1">' + clock(x.start) + ' - ' + (x.end ? clock(x.end) : 'now') + '</div><div class="t2">' + fmtDate(ds(new Date(x.start))) + (L.sessions.indexOf(x) >= 0 ? ' · counts in your 12 h now' : '') + '</div></span><span class="amt">' + hm((x.end || Date.now()) - x.start) + '</span></button>';
+    h += '<button class="item" data-act="editSes" data-id="' + x.id + '"><span class="ic g">' + icon('clock') + '</span><span class="mid"><div class="t1">' + clock(x.start) + ' - ' + (x.end ? clock(x.end) : 'now') + '</div><div class="t2">' + fmtDate(bizDs(x.start)) + (L.sessions.indexOf(x) >= 0 ? ' · counts in your 12 h now' : '') + '</div></span><span class="amt">' + hm((x.end || Date.now()) - x.start) + '</span></button>';
   });
   openSheet(h + '<button class="btn pri block" data-act="addSes" style="margin-top:8px">' + icon('plus') + 'Add driving time</button>');
 }
