@@ -1,7 +1,7 @@
 'use strict';
 /* DriveBook: simple earnings and costs tracker for ride-hailing drivers.
    All data lives on the phone (localStorage, mirrored to the Android app). */
-var VERSION = '1.3.1';
+var VERSION = '1.3.2';
 var KEY = 'drivebook.v1';
 var NATIVE = window.DBNative || null;
 
@@ -629,10 +629,16 @@ function vWeek() {
   var h = '<div class="top"><div><h1>Week</h1><div class="sub">Mon ' + pd(ws).getDate() + ' ' + MON[pd(ws).getMonth()] + ' 04:00 to Mon ' + pd(addD(ws, 7)).getDate() + ' ' + MON[pd(addD(ws, 7)).getMonth()] + ' 04:00</div></div></div>';
   h += '<div class="pager"><button class="iconbtn" data-act="wkPrev" aria-label="Week before">' + icon('left') + '</button><b>' + label + '</b><button class="iconbtn" data-act="wkNext" aria-label="Week after"' + (off >= 0 ? ' style="opacity:.3" disabled' : '') + '>' + icon('right') + '</button></div>';
   h += '<div id="wkSum">' + weekSumHtml(ws) + '</div>';
+  /* costs belong to the week: add fuel or anything else whenever you pay, it comes off the week's total */
+  var wexp = S.expenses.filter(function (e) { return e.date >= ws && e.date <= we; }).sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : (b.ts || 0) - (a.ts || 0); });
+  var wtot = wexp.reduce(function (s, e) { return s + num(e.amount); }, 0);
+  h += '<div class="sect row"><b>Costs this week</b>' + (wtot ? '<span class="neg small">-' + money0(wtot) + '</span>' : '') + '</div>' +
+    '<div class="grid2" style="margin-bottom:10px"><button class="btn pri" data-act="addFuelWk">' + icon('fuel') + 'Add fuel</button><button class="btn" data-act="addExpWk">' + icon('wallet') + 'Add expense</button></div>';
+  if (wexp.length) h += '<div class="group">' + wexp.map(function (e) { return itemHtml({ k: 'exp', d: e }); }).join('') + '</div><div class="tiny mut" style="margin:6px 4px 0">Tap a cost to change or delete it.</div>';
+  else h += '<div class="tiny mut" style="margin:0 4px">No costs yet this week. Car rent and fleet fee are added by themselves.</div>';
   h += '<div class="sect row"><b>Days</b><span class="tiny mut">Type the Uber total and the cash for each day</span></div><div class="wdays">';
   for (var i = 0; i < 7; i++) {
     var d = addD(ws, i), inc = dayInc(d), fut = d > t;
-    var exp = S.expenses.filter(function (e) { return e.date === d; });
     h += '<div class="wday' + (d === t ? ' now' : '') + (fut ? ' fut' : '') + '"><div class="wdh"><b>' + WDL[pd(d).getDay()] + '</b><small>' + pd(d).getDate() + ' ' + MON[pd(d).getMonth()] + '</small>' + (d === t ? '<span class="pill g">Today</span>' : '') + '</div>';
     if (inc.length <= 1 && (!inc.length || daysOf(inc[0]) === 1)) {
       var x = inc[0] || {};
@@ -642,12 +648,6 @@ function vWeek() {
       h += '<div class="small mut" style="margin:4px 0">Several entries this day:</div>' + inc.map(function (y) {
         return '<button class="wcost pos" data-act="editInc" data-id="' + y.id + '">' + esc(y.platform || 'Uber') + (daysOf(y) > 1 ? ' (' + daysOf(y) + ' days)' : '') + ' ' + money0(grossOf(y)) + (num(y.cash) ? ', cash ' + money0(num(y.cash)) : '') + '</button>';
       }).join('');
-    }
-    if (!fut) {
-      h += '<div class="wcosts">' + exp.map(function (e) {
-        var c = CATS[e.cat] || CATS.other;
-        return '<button class="wcost" data-act="editExp" data-id="' + e.id + '">' + icon(c.i) + c.n + (e.cat === 'fuel' && !fuelCard(e) ? ' (own)' : '') + ' <b>-' + money0(num(e.amount)) + '</b></button>';
-      }).join('') + '<button class="wcost add" data-act="addCostDay" data-d="' + d + '">' + icon('plus') + 'Cost</button></div>';
     }
     h += '</div>';
   }
@@ -1074,7 +1074,7 @@ function incomeForm(x) {
 function expenseForm(x, cat) {
   var e = x || { date: today(), cat: cat || 'fuel' };
   form = { kind: 'exp', id: e.id || null, cat: e.cat };
-  var isFuel = form.cat === 'fuel' && !x && cat === 'fuel';
+  var isFuel = form.cat === 'fuel' && !e.id && cat === 'fuel';
   var h = '<div class="sh-title"><h2>' + (e.id ? (e.cat === 'fuel' ? 'Edit fuel' : 'Edit expense') : isFuel ? 'Add fuel' : 'Add expense') + '</h2>' + (e.id ? '<button class="iconbtn" data-act="delExp" data-id="' + e.id + '" style="color:var(--red)">' + icon('trash') + '</button>' : '') + '</div>' +
     (isFuel ? '' : catChips(form.cat)) +
     '<div class="f"><label>Amount</label><div class="pre"><input class="inp bigin" id="f_amount" inputmode="decimal" placeholder="0" value="' + (e.amount || '') + '"><span>' + S.settings.cur + '</span></div>' +
@@ -1288,7 +1288,11 @@ document.addEventListener('click', function (ev) {
     case 'tgCard': el.classList.toggle('on'); break;
     case 'wkPrev': ui.wkOff = (ui.wkOff || 0) - 1; render(); break;
     case 'wkNext': if ((ui.wkOff || 0) < 0) { ui.wkOff++; render(); } break;
-    case 'addCostDay': expenseForm({ date: el.getAttribute('data-d'), cat: 'fuel' }); break;
+    case 'addFuelWk': case 'addExpWk': {
+      /* this week: today's date; an older week: its Sunday (the date can be changed in the form) */
+      var wsx = weekOf(), wd = today() <= addD(wsx, 6) ? today() : addD(wsx, 6);
+      expenseForm({ date: wd, cat: a === 'addFuelWk' ? 'fuel' : 'wash' }, a === 'addFuelWk' ? 'fuel' : null); break;
+    }
     case 'addApp': {
       var nm = val('f_app').trim().slice(0, 24);
       if (!nm) { toast('Type the app name'); break; }
