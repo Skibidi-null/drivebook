@@ -74,7 +74,7 @@ jobs:
           mkdir -p docs/android && rm -f docs/android/*.apk
           cp "$APK" "docs/android/DriveBook-$V.apk"
           SHA=$(sha256sum "$APK" | cut -d' ' -f1); SIZE=$(stat -c %s "$APK")
-          NOTES="New Week page: edit every day of the week in one place. The work day and week start at 04:00 (Monday 04:00 to Monday 04:00). Tap costs on Home to edit them."
+          NOTES="Costs now belong to the week: on the Week page tap Add fuel or Add expense whenever you pay, and it comes off the week's total. Days only need the Uber total and cash."
           printf '{"versionCode":%s,"versionName":"%s","url":"https://skibidi-null.github.io/drivebook/android/DriveBook-%s.apk","sha256":"%s","size":%s,"notes":"%s"}\n' "$C" "$V" "$V" "$SHA" "$SIZE" "$NOTES" > docs/android/version.json
           cat > docs/android/index.html <<HTML
           <!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DriveBook for Android</title>
