@@ -5,6 +5,7 @@
 # Needs two repository secrets:
 #   KEYSTORE_B64       the signing key file (drivebook.p12), base64
 #   KEYSTORE_PASSWORD  its password
+# The key itself is kept off GitHub (see .gitignore). Keep your own copy safe.
 name: Build APK
 
 on:
