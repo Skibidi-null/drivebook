@@ -237,6 +237,25 @@ details.more summary::-webkit-details-marker{display:none}
 #sheetwrap.open #sheet{transform:none}
 .grab{width:40px;height:5px;border-radius:3px;background:var(--card3);margin:4px auto 12px}
 #sheet{overscroll-behavior:contain}
+/* Week page: one card per day with its inputs */
+.wdays{display:flex;flex-direction:column;gap:10px;margin-bottom:16px}
+.wday{background:var(--card);border:1px solid var(--edge);border-radius:18px;padding:12px 14px}
+.wday.now{border-color:var(--green)}
+.wday.fut{opacity:.5}
+.wdh{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.wdh b{font-size:15.5px}
+.wdh small{color:var(--muted);font-size:13px;flex:1}
+.wdin{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.wdin label{display:flex;flex-direction:column;gap:4px;min-width:0}
+.wdin label span{font-size:12px;color:var(--muted)}
+.wdin .inp{width:100%;font-size:17px;font-weight:600}
+.wcosts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.wcost{display:inline-flex;align-items:center;gap:5px;height:32px;padding:0 10px;border-radius:10px;background:var(--card2);border:1px solid var(--edge);font-size:13px;color:var(--text)}
+.wcost svg{width:15px;height:15px;color:var(--muted)}
+.wcost b{color:var(--red);font-weight:600}
+.wcost.add{color:var(--blue)}
+.wcost.add svg{color:var(--blue)}
+.wcost.pos{margin:0 6px 6px 0}
 /* end-of-day checklist on Home */
 .steps{margin-top:12px;border-top:1px solid var(--line)}
 .stp{display:flex;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
