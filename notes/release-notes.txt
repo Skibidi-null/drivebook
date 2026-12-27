@@ -1,1 +1,1 @@
-Home: the big dial now shows your total earned, with this week on the ring and today's numbers underneath. All your data stays.
+Home: the dial shows your total earned; under it switch between This week and Today. This week shows what the fleet should send you. Tap Car rent or Fleet fee in a week to change it for that week only (days off). Month numbers moved to a simpler Overview. All your data stays.

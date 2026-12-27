@@ -2,7 +2,7 @@
 /* Hisaabat (formerly DriveBook): simple earnings and costs tracker for ride-hailing drivers.
    All data lives on the phone (localStorage, mirrored to a file by the Android app).
    Keep this file free of ?. and ?? : the oldest supported WebView is Chrome 69. */
-var VERSION = '2.0.2';
+var VERSION = '2.0.3';
 var KEY = 'drivebook.v1'; /* do not rename: existing data lives under this key */
 var NATIVE = window.DBNative || null;
 var IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -35,6 +35,7 @@ var IC = {
   trash: '<path d="M4 7h16M10 11v6M14 11v6M5 7l1 13h12l1-13M9 7V4h6v3"/>',
   left: '<path d="M15 5l-7 7 7 7"/>',
   right: '<path d="M9 5l7 7-7 7"/>',
+  down: '<path d="M5 9l7 7 7-7"/>',
   repeat: '<path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 0 1-4 4H4"/>',
   coins: '<circle cx="9" cy="9" r="6"/><path d="M15.5 9.3A6 6 0 1 1 9.3 15.5"/>',
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a2 2 0 0 0 3.4 0"/>',
@@ -119,7 +120,7 @@ function bigMoney(v, d) {
   return main + dec + '<span class="cur">' + esc(c) + '</span>';
 }
 function shortN(v) { var a = Math.abs(v); return (v < 0 ? '-' : '') + (a >= 1000 ? fmtN(a / 1000, a >= 10000 ? 0 : 1).replace(/,0$/, '') + 'k' : fmtN(a, 0)); }
-function shortRange(a, b) { var x = pd(a), y = pd(b); return x.getDate() + (x.getMonth() !== y.getMonth() ? ' ' + MON[x.getMonth()] : '') + ' - ' + y.getDate() + ' ' + MON[y.getMonth()]; }
+function shortRange(a, b) { var x = pd(a), y = pd(b); if (a === b) return x.getDate() + ' ' + MON[x.getMonth()]; return x.getDate() + (x.getMonth() !== y.getMonth() ? ' ' + MON[x.getMonth()] : '') + ' - ' + y.getDate() + ' ' + MON[y.getMonth()]; }
 function fmtDate(s, long) {
   var d = pd(s), t = today();
   if (s === t) return 'Today';
@@ -157,6 +158,7 @@ function merge(d) {
     if (d.settings) for (var s in d.settings) o.settings[s] = d.settings[s];
   }
   ['income', 'expenses', 'recurring', 'payouts'].forEach(function (k) { if (!Array.isArray(o[k])) o[k] = []; });
+  if (!o.weekAdj || typeof o.weekAdj !== 'object' || Array.isArray(o.weekAdj)) o.weekAdj = {};
   var st = o.settings;
   var pdy = parseInt(st.payday, 10); st.payday = pdy >= 0 && pdy <= 6 ? pdy : 3;
   st.fleetTax = !!st.fleetTax;
@@ -225,7 +227,10 @@ function recurIn(a, b) {
       if (r.every === 'day') hit = true;
       else if (r.every === 'week') hit = dt.getDay() === +r.day;
       else { var last = new Date(dt.getFullYear(), dt.getMonth() + 1, 0).getDate(); hit = dt.getDate() === Math.min(+r.day || 1, last); }
-      if (hit) out.push({ id: r.id, name: r.name, cat: r.cat, amount: num(r.amount), date: d, rec: true });
+      if (!hit) continue;
+      var amt = num(r.amount), A = r.every === 'week' && (r.cat === 'carrent' || r.cat === 'partner') && S.weekAdj ? S.weekAdj[weekStart(d)] : null;
+      if (A && typeof A[r.cat] === 'number') amt = A[r.cat]; /* changed for that week only */
+      out.push({ id: r.id, name: r.name, cat: r.cat, amount: amt, date: d, rec: true, adj: !!(A && typeof A[r.cat] === 'number') });
     }
   });
   return out;
@@ -336,8 +341,9 @@ function weekBreak(wk) {
   else {
     if (W.partner) L.push(['Fleet fee ' + fmtN(num(st.partnerPct), 1) + '%', W.partner]);
     var g = {}, order = [];
-    W.items.forEach(function (e) { var n = e.name || (CATS[e.cat] || CATS.other).n; if (!(n in g)) { g[n] = 0; order.push(n); } g[n] += e.amount; });
-    order.forEach(function (n) { L.push([esc(n), g[n]]); });
+    var gc = {}, ga = {};
+    W.items.forEach(function (e) { var n = e.name || (CATS[e.cat] || CATS.other).n; if (!(n in g)) { g[n] = 0; order.push(n); gc[n] = e.cat; } g[n] += e.amount; if (e.adj) ga[n] = 1; });
+    order.forEach(function (n) { L.push([esc(n), g[n], gc[n], !!ga[n]]); });
     fees = W.partner + W.fixed;
   }
   if (W.fuel) L.push(['Fuel (fleet card)', W.fuel]);
@@ -403,7 +409,7 @@ function snd(kind) {
 function flash() { var f = document.getElementById('flash'); f.className = ''; void f.offsetWidth; f.className = 'go'; }
 
 /* ---------- UI plumbing ---------- */
-var tab = 'home', ui = { wk: null, ov: 'week', open: {}, ovN: 16 };
+var tab = 'home', ui = { wk: null, ov: 'month', open: {}, ovN: 16 };
 var $view = document.getElementById('view');
 function render() {
   document.body.className = S.settings.motion ? '' : 'calm';
@@ -485,6 +491,37 @@ function ch(dot, title, meta) { return '<div class="ch"><span class="dot ' + (do
 function ro(items) { return '<div class="ro">' + items.map(function (x) { return '<div><div class="k">' + x[0] + '</div><div class="v ' + (x[2] || '') + '">' + x[1] + '</div></div>'; }).join('') + '</div>'; }
 function tile(k, v, cls, s) { return '<div class="tile"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div>' + (s ? '<div class="s">' + s + '</div>' : '') + '</div>'; }
 function kv(k, v, cls, rowCls) { return '<div class="kv ' + (rowCls || '') + '"><span>' + k + '</span><b class="' + (cls || '') + '">' + v + '</b></div>'; }
+/* a cost line of a week; car rent and fleet fee can be changed for that week */
+function costRow(l, wk) {
+  if (l[2] !== 'carrent' && l[2] !== 'partner') return kv(l[0], minus(l[1]));
+  return '<button class="kv adj" data-act="adjWeek" data-week="' + wk + '" data-c="' + l[2] + '"><span>' + l[0] + (l[3] ? ' <span class="tag">this week</span>' : '') + ' ' + icon('edit') + '</span><b>' + minus(l[1]) + '</b></button>';
+}
+/* the normal weekly amount of car rent or fleet fee in week wk */
+function normalWeekly(wk, cat) {
+  var e = addD(wk, 6), best = null;
+  S.recurring.forEach(function (r) { if (r.cat === cat && r.every === 'week' && !r.paused && (!r.start || r.start <= e) && (!r.end || r.end >= wk) && (!best || (r.start || '') > (best.start || ''))) best = r; });
+  return best ? num(best.amount) : 0;
+}
+function adjSheet(wk, cat) {
+  var name = cat === 'carrent' ? 'Car rent' : 'Fleet fee', norm = normalWeekly(wk, cat), A = S.weekAdj[wk] || {}, cur = typeof A[cat] === 'number' ? A[cat] : norm;
+  var worked = {}; S.income.forEach(function (x) { if (x.date >= wk && x.date <= addD(wk, 6)) worked[x.date] = 1; });
+  var n = Object.keys(worked).length, per = norm / 7;
+  form = { kind: 'adj', week: wk, cat: cat };
+  var chips = [[norm, 'Normal ' + money0(norm)]];
+  if (n > 0 && n < 7) chips.push([Math.round(per * n), 'Only the ' + n + ' days I drove: ' + money0(Math.round(per * n))]);
+  chips.push([0, 'Nothing this week']);
+  openSheet('<div class="sh-title"><div><h2>' + name + '</h2><div class="sub">Week ' + shortRange(wk, addD(wk, 6)) + ' only</div></div></div>' +
+    '<div class="f pre"><input class="inp bigin" id="sv" inputmode="decimal" autocomplete="off" value="' + cur + '" style="color:var(--red)"><span>' + S.settings.cur + '</span></div>' +
+    '<div class="chips">' + chips.map(function (c) { return '<button class="chip" data-act="adjPick" data-v="' + c[0] + '">' + c[1] + '</button>'; }).join('') + '</div>' +
+    '<div class="help">Changes only this week, for example when you did not drive every day. Other weeks keep the normal ' + money0(norm) + '. To change it for every week, use Settings.</div>' +
+    '<button class="btn pri block" data-act="adjSave">' + icon('check') + 'Save for this week</button>' +
+    (typeof A[cat] === 'number' ? '<button class="btn block" style="margin-top:8px" data-act="adjReset">Back to normal (' + money0(norm) + ')</button>' : ''));
+}
+function adjSet(v) {
+  var wk = form.week, cat = form.cat, norm = normalWeekly(wk, cat), A = S.weekAdj[wk] || (S.weekAdj[wk] = {});
+  if (v === null || Math.abs(v - norm) < 0.005) delete A[cat]; else A[cat] = v;
+  if (!Object.keys(A).length) delete S.weekAdj[wk];
+}
 function minus(v) { return v ? '- ' + money(v) : money(0); }
 
 /* speedometer gauge: today's earnings against your usual day */
@@ -546,31 +583,25 @@ function vHome() {
     '<div class="tiny mut">' + (S.income.length ? 'since ' + pd(firstD).getDate() + ' ' + MON[pd(firstD).getMonth()] + ' ' + pd(firstD).getFullYear() + ' · net ' + money0(all.net) : 'Add your first day to start') + '</div>' +
     '<div class="tiny" style="margin-top:6px;color:var(--cyan);font-weight:700">This week ' + money0(w.gross) + (usualW ? ' <span class="mut" style="font-weight:600">of usual ' + money0(usualW) + '</span>' : '') + '</div></div>' +
     '<div class="scale"><span>0</span><span>' + shortN(G.max) + '</span></div></div>' +
-    '<div class="sub2" style="margin-top:6px">Today</div>' +
-    ro([['Earned', money0(d.gross), 'pos'], ['Cash', money0(d.cash)], ['Costs', money0(d.work + d.livingVar)], ['Net', money0(d.net), d.net < 0 ? 'neg' : '']]) +
+    /* the numbers under the dial: this week (default) or today, as you pick */
+    (function () { var wk = st.homeRange !== 'today', R = wk ? w : d;
+      return '<div class="seg mini" style="margin-top:8px">' + [['week', 'This week'], ['today', 'Today']].map(function (x) { return '<button data-act="homeRange" data-v="' + x[0] + '" class="' + ((wk ? 'week' : 'today') === x[0] ? 'on' : '') + '">' + x[1] + '</button>'; }).join('') + '</div>' +
+        ro([['Earned', money0(R.gross), 'pos'], ['Cash', money0(R.cash)], ['Costs', money0(wk ? R.costs : R.work + R.livingVar)], ['Net', money0(R.net), R.net < 0 ? 'neg' : '']]).replace('class="ro"', 'class="ro four"'); })() +
     '<div class="qa"><button class="pri" data-act="today">' + icon('coins') + 'Earned</button><button data-act="addFuel">' + icon('fuel') + 'Fuel</button><button data-act="addExp">' + icon('wallet') + 'Cost</button></div></div>';
 
-  /* week */
-  h += '<div class="card tap" data-tab="week">' + ch('', 'This week', shortRange(ws, addD(ws, 6)) + ' ' + icon('right')) +
-    ro([['Earned', money0(w.gross), 'cy'], ['Costs', money0(w.costs)], ['Net', money0(w.net), w.net < 0 ? 'neg' : 'pos']]) +
-    dayBars(ws) + '</div>';
+  /* this week: earned, every cost, net, and what the fleet should send */
+  var WB = weekBreak(ws), WW = WB.W;
+  h += '<div class="card">' + ch('', 'This week', shortRange(ws, addD(ws, 6))) +
+    kv('Earned (Uber total)', money(WW.gross), 'cy', 'tot');
+  WB.L.forEach(function (l) { h += costRow(l, ws); });
+  h += kv('Net (yours)', money(WB.net), WB.net < 0 ? 'neg' : 'pos', 'tot') +
+    '<div class="grid2" style="margin-top:12px">' + tile('Cash in hand', money0(WW.cash), '', 'part of the total') +
+    tile('Fleet sends', money0(WW.expected), WW.expected < 0 ? 'neg' : 'cy', WD[pd(paydayOf(ws)).getDay()] + ' ' + pd(paydayOf(ws)).getDate() + ' ' + MON[pd(paydayOf(ws)).getMonth()]) + '</div>' +
+    '<div class="tiny mut" style="margin-top:8px">What the fleet should send you = total - cash - car rent - fleet fee - fuel on the card.' + (WW.expected < 0 ? ' Your cash is more than the payout: you may owe the fleet.' : '') + '</div>' +
+    dayBars(ws) + '<button class="btn block" style="margin-top:12px" data-tab="week">' + icon('edit') + 'Open the week</button></div>';
 
-  /* fleet payout */
+  /* last week's payout */
   h += payoutCard();
-
-  /* month */
-  var goal = num(st.goalMonth);
-  h += '<div class="card tap" data-tab="over">' + ch('v', MONL[dt.getMonth()], plural(m.days, 'work day', 'work days') + ' ' + icon('right')) +
-    ro([['Earned', money0(m.gross), 'cy'], ['Costs', money0(m.costs)], ['Net', money0(m.net), m.net < 0 ? 'neg' : 'pos']]);
-  if (pm) {
-    h += '<div class="grid2" style="margin-top:12px">' + tile('Month-end net', money0(pm.net), pm.net < 0 ? 'neg' : 'pos', 'estimate, ' + plural(pm.rem, 'day', 'days') + ' left') + tile('Cash in hand', money0(m.cash), '', 'part of the total') + '</div>';
-    if (goal > 0) {
-      var need = pm.needPerDay(goal);
-      h += '<div class="bar' + (pm.net < goal ? ' amber' : '') + '"><div style="width:' + pct(m.net, goal) + '%"></div></div><div class="tiny mut">' +
-        (need === 0 ? 'Goal of ' + money0(goal) + ' reached. Well done.' : need === Infinity || need === null ? 'No work days left for the goal.' : money0(Math.max(0, m.net)) + ' of ' + money0(goal) + ' goal. Earn about <b class="cy">' + money0(need) + '</b> a work day to make it.') + '</div>';
-    }
-  } else h += '<div class="tiny mut" style="margin-top:10px">Add a few days and a month-end estimate shows up here.</div>';
-  h += '</div>';
 
   /* recent */
   var rec = entries().slice(0, 4);
@@ -660,7 +691,7 @@ function vWeek() {
   var WB = weekBreak(wk), W = WB.W, p = payoutOf(wk);
   h += '<div class="card" style="margin-top:14px">' + ch('a', 'Net for the week', 'payday ' + payLabel(paydayOf(wk))) +
     kv('Earned (Uber total)', money(W.gross), 'cy', 'tot');
-  WB.L.forEach(function (l) { h += kv(l[0], minus(l[1])); });
+  WB.L.forEach(function (l) { h += costRow(l, wk); });
   h += kv('Net (yours)', money(WB.net), WB.net < 0 ? 'neg' : 'pos', 'tot') +
     '<div class="grid2" style="margin-top:12px">' + tile('Cash in hand', money0(W.cash)) + tile('Fleet should send', money0(W.expected), W.expected < 0 ? 'neg' : 'cy') + '</div>';
   if (gotPay(p)) {
@@ -710,28 +741,72 @@ function periods(kind) {
   return out;
 }
 function vOver() {
-  var h = '<div class="top"><div><h1>Overview</h1><div class="sub">Your history, week by week</div></div></div>';
-  h += '<div class="seg">' + [['week', 'Weeks'], ['month', 'Months'], ['year', 'Years']].map(function (x) { return '<button data-ov="' + x[0] + '" class="' + (ui.ov === x[0] ? 'on' : '') + '">' + x[1] + '</button>'; }).join('') + '</div>';
-  var P = periods(ui.ov), withData = P.filter(function (p) { return p.r.gross || p.r.work || p.r.n; });
+  if (ui.ov === 'year') ui.ov = 'month';
+  var t = today(), h = '<div class="top"><div><h1>Overview</h1><div class="sub">Your earnings, month by month</div></div></div>';
+  h += '<div class="seg">' + [['month', 'Months'], ['week', 'Weeks']].map(function (x) { return '<button data-ov="' + x[0] + '" class="' + (ui.ov === x[0] ? 'on' : '') + '">' + x[1] + '</button>'; }).join('') + '</div>';
+  var P = periods(ui.ov), withData = P.filter(function (p) { return p.r.gross || p.r.n; });
   if (!withData.length) return h + '<div class="empty">' + icon('chart') + '<div>Nothing yet. Add your first day and your history builds up here.</div></div>';
+  var cur = P[0], isM = ui.ov === 'month';
 
-  /* all-time totals */
-  var tot = { g: 0, n: 0, d: 0 }; withData.forEach(function (p) { tot.g += p.r.gross; tot.n += p.r.net; tot.d += p.r.days; });
-  var best = withData.slice().sort(function (a, b) { return b.r.gross - a.r.gross; })[0];
-  var avg = tot.g / withData.length, unit = { week: 'week', month: 'month', year: 'year' }[ui.ov];
-  h += '<div class="card hero"><div class="sheen"></div>' + ch('g', 'All time', plural(tot.d, 'work day', 'work days')) +
-    '<div class="big glow-g">' + bigMoney(tot.g, 0) + '</div><div class="tiny mut">earned in total</div>' +
-    ro([['Net', money0(tot.n), tot.n < 0 ? 'neg' : 'pos'], ['Avg ' + unit, money0(avg)], ['Per day', tot.d ? money0(tot.g / tot.d) : '-']]) +
-    '<div class="tiny mut" style="margin-top:10px">Best ' + unit + ': <b class="cy">' + best.label + '</b>, ' + money0(best.r.gross) + '</div></div>';
+  /* the current month or week, fully explained */
+  h += '<div class="card hero"><div class="sheen"></div>' + ch('g', isM ? 'This month' : 'This week', cur.label) +
+    '<div class="big glow-g">' + bigMoney(cur.r.gross, 0) + '</div><div class="tiny mut">earned (Uber total) · ' + plural(cur.r.days, 'day', 'days') + ' worked' + (cur.r.days ? ' · ' + money0(cur.r.gross / cur.r.days) + ' a day' : '') + '</div>' +
+    '<div style="margin-top:12px">' + breakdown(cur, true) + '</div></div>';
 
   /* chart: last 12 */
-  h += '<div class="card">' + ch('', 'Last ' + Math.min(12, P.length) + ' ' + unit + 's') + chart(P.slice(0, 12).reverse()) + '<div class="legend"><span><i class="e"></i>Earned</span><span><i class="n"></i>Net</span></div></div>';
+  var last = P.slice(0, 12).reverse();
+  h += '<div class="card">' + ch('', 'Last ' + last.length + (isM ? ' months' : ' weeks')) + chart(last) + '<div class="legend"><span><i class="e"></i>Earned</span><span><i class="n"></i>Net (yours)</span></div></div>';
 
-  /* one card per period */
-  h += '<div class="sect"><span class="lbl">' + { week: 'Weeks', month: 'Months', year: 'Years' }[ui.ov] + '</span></div>';
-  var list = P.filter(function (p) { return p.now || p.r.gross || p.r.work || p.r.n; }), shown = list.slice(0, ui.ovN);
-  shown.forEach(function (p) { h += periodCard(p, best.r.gross); });
-  if (list.length > shown.length) h += '<button class="btn block" data-act="ovMore">Show more</button>';
+  /* earlier periods: one simple row each, tap for the details */
+  var list = P.slice(1).filter(function (p) { return p.r.gross || p.r.n; }), shown = list.slice(0, ui.ovN);
+  if (shown.length) {
+    h += '<div class="row sect"><span class="lbl">Earlier</span><span class="tiny mut">Tap one to see the details</span></div><div class="group">';
+    shown.forEach(function (p) {
+      var key = ui.ov + p.a, open = !!ui.open[key];
+      h += '<button class="item" data-act="ovToggle" data-k="' + key + '"><span class="mid"><div class="t1">' + p.label + '</div><div class="t2">' + plural(p.r.days, 'day', 'days') + ' worked</div></span>' +
+        '<span style="text-align:right;margin-left:10px"><div class="amt cy" style="margin:0">' + money0(p.r.gross) + '</div><div class="tiny ' + (p.r.net < 0 ? 'neg' : 'pos') + '" style="font-weight:700">net ' + money0(p.r.net) + '</div></span>' + icon(open ? 'down' : 'right') + '</button>';
+      if (open) h += '<div style="padding:4px 16px 14px;border-top:1px solid var(--line)">' + breakdown(p, false) + '</div>';
+    });
+    h += '</div>';
+    if (list.length > shown.length) h += '<button class="btn block" style="margin-top:10px" data-act="ovMore">Show more</button>';
+  }
+
+  /* all time, small */
+  var tot = { g: 0, n: 0, d: 0 }; withData.forEach(function (p) { tot.g += p.r.gross; tot.n += p.r.net; tot.d += p.r.days; });
+  h += '<div class="card" style="margin-top:14px">' + ch('v', 'All time') + kv('Earned', money0(tot.g), 'cy') + kv('Net (yours)', money0(tot.n), tot.n < 0 ? 'neg' : 'pos') + kv('Days worked', tot.d) + '</div>';
+  return h;
+}
+/* where the money of a period went, in plain lines that add up to the net */
+function breakdown(p, big) {
+  var a = p.a, b = minS(p.b, today()), r = p.r, st = S.settings, FM = fleetMap(), h = '';
+  h += kv('Earned (Uber total)', money(r.gross), 'cy', 'tot');
+  if (r.partner) h += kv('Fleet fee ' + fmtN(num(st.partnerPct), 1) + '%', minus(r.partner));
+  /* weekly and other regular costs, with how many times they were counted */
+  var g = {}, order = [];
+  recurIn(a, b).forEach(function (e) {
+    if (weekStart(e.date) in FM) { var rr = find(S.recurring, e.id); if (e.cat === 'partner' || (rr && rr.fleet)) return; }
+    var n = e.name || (CATS[e.cat] || CATS.other).n; if (!(n in g)) { g[n] = { t: 0, c: 0, w: find(S.recurring, e.id) }; order.push(n); } g[n].t += e.amount; g[n].c++;
+  });
+  order.forEach(function (n) { var x = g[n], unit = x.w && x.w.every === 'week' ? 'week' : x.w && x.w.every === 'day' ? 'day' : 'month'; h += kv(esc(n) + ' <span class="mut tiny">(' + plural(x.c, unit, unit + 's') + ')</span>', minus(x.t)); });
+  if (r.fleet) h += kv('What the fleet took (typed)', minus(r.fleet));
+  /* costs you added, by kind */
+  var e = {}, eo = [];
+  S.expenses.forEach(function (x) { if (x.date >= a && x.date <= b) { var n = (CATS[x.cat] || CATS.other).n; if (!(n in e)) { e[n] = 0; eo.push(n); } e[n] += num(x.amount); } });
+  eo.sort(function (x, y) { return e[y] - e[x]; }).forEach(function (n) { h += kv(n, minus(e[n])); });
+  if (r.tax) h += kv('Tax / ZUS', minus(r.tax));
+  h += kv('Net (yours)', money(r.net), r.net < 0 ? 'neg' : 'pos', 'tot');
+  if (r.cash) h += '<div class="tiny mut" style="margin-top:8px">' + money0(r.cash) + ' of the total came as cash from riders.</div>';
+  if (ui.ov === 'month') h += '<div class="tiny mut" style="margin-top:4px">Car rent and fleet fee count on Mondays, so a month includes the weeks that start in it.</div>';
+  if (!big) {
+    if (ui.ov === 'week') {
+      h += '<div class="sub2">By day</div>';
+      for (var i = 0; i < 7; i++) { var d = addD(p.a, i), bd = r.byDay[d]; h += kv(WDL[pd(d).getDay()] + ' ' + pd(d).getDate(), bd && bd.gross ? money(bd.gross) : '-', bd && bd.gross ? 'pos' : 'mut'); }
+      h += '<button class="btn block sm" style="margin-top:10px" data-act="openWeek" data-week="' + p.a + '">' + icon('edit') + 'Open this week</button>';
+    } else {
+      h += '<div class="sub2">By week</div>';
+      for (var w = weekStart(p.a); w <= p.b; w = addD(w, 7)) { var wa = w < p.a ? p.a : w, we = addD(w, 6) > p.b ? p.b : addD(w, 6); if (wa > today()) break; var x = sum(wa, minS(we, today())); h += kv(shortRange(wa, we), x.gross ? money0(x.gross) : '-', x.gross ? '' : 'mut'); }
+    }
+  }
   return h;
 }
 function chart(P) {
@@ -753,44 +828,6 @@ function chart(P) {
   pts.forEach(function (q) { s += '<circle class="netd" cx="' + q[0].toFixed(1) + '" cy="' + q[1].toFixed(1) + '" r="3"/>'; });
   return s + '</svg>';
 }
-function periodCard(p, bestG) {
-  var r = p.r, key = ui.ov + p.a, open = !!ui.open[key], st = S.settings;
-  var h = '<div class="card pc' + (open ? ' open' : '') + '"><button style="display:block;width:100%" data-act="ovToggle" data-k="' + key + '"><div class="pt"><div><span class="lbl">' + (p.now ? (ui.ov === 'week' ? 'This week' : ui.ov === 'month' ? 'This month' : 'This year') : plural(r.days, 'work day', 'work days')) + '</span><div class="pn">' + p.label + '</div></div>' +
-    '<div style="display:flex;align-items:center"><div style="text-align:right"><div class="big md glow-c" style="font-size:28px">' + bigMoney(r.gross, 0) + '</div><div class="tiny ' + (r.net < 0 ? 'neg' : 'pos') + '" style="font-weight:700">net ' + money0(r.net) + '</div></div><span class="chev">' + icon('right') + '</span></div></div>' +
-    '<div class="bar" style="margin:10px 0 0"><div style="width:' + pct(r.gross, bestG) + '%"></div></div></button>';
-  if (open) {
-    h += '<div class="det"><div class="grid3">' + tile('Days', r.days || '-') + tile('Per day', r.days ? money0(r.gross / r.days) : '-') + tile(r.hours ? 'Per hour' : 'Cash', r.hours ? money0(r.gross / r.hours) : money0(r.cash)) + '</div>';
-    h += '<div class="sub2">Money</div>';
-    if (st.earnMode === 'fares') h += kv('Full fares', money(r.fares)) + kv('Uber fee', minus(r.uberFee));
-    h += kv('Earned' + (r.tips ? ' (incl. ' + money0(r.tips) + ' tips)' : ''), money(r.gross), 'cy', 'tot');
-    if (r.partner) h += kv('Partner fee ' + fmtN(num(st.partnerPct), 1) + '%', minus(r.partner));
-    if (r.tax) h += kv('Tax to set aside', minus(r.tax));
-    Object.keys(r.cats).filter(isWork).sort(function (x, y) { return r.cats[y] - r.cats[x]; }).forEach(function (c) { h += kv(CATS[c].n, minus(r.cats[c])); });
-    h += kv('Net (yours)', money(r.net), r.net < 0 ? 'neg' : 'pos', 'tot');
-    var liv = Object.keys(r.cats).filter(function (c) { return !isWork(c); });
-    if (liv.length) { liv.sort(function (x, y) { return r.cats[y] - r.cats[x]; }).forEach(function (c) { h += kv((CATS[c] || CATS.other).n, minus(r.cats[c])); }); h += kv('Left for you', money(r.left), r.left < 0 ? 'neg' : '', 'tot'); }
-    if (r.cash) h += kv('Cash collected from riders', money(r.cash));
-    if (r.trips) h += kv('Trips', r.trips);
-    if (r.km) h += kv('Km', fmtN(r.km, 0));
-    /* breakdown below the period */
-    if (ui.ov === 'week') {
-      h += '<div class="sub2">By day</div>';
-      for (var i = 0; i < 7; i++) { var d = addD(p.a, i), b = r.byDay[d] || { gross: 0, cost: 0 }; h += kv(WDL[pd(d).getDay()] + ' ' + pd(d).getDate(), b.gross ? money(b.gross) : '-', b.gross ? 'pos' : 'mut'); }
-    } else if (ui.ov === 'month') {
-      h += '<div class="sub2">By week</div>';
-      for (var w = weekStart(p.a); w <= p.b; w = addD(w, 7)) { var a = w < p.a ? p.a : w, e = addD(w, 6) > p.b ? p.b : addD(w, 6); if (a > today()) break; var x = sum(a, minS(e, today())); h += kv(shortRange(a, e), x.gross ? money0(x.gross) + ' <span class="mut tiny">net ' + money0(x.net) + '</span>' : '-', x.gross ? '' : 'mut'); }
-    } else {
-      h += '<div class="sub2">By month</div>';
-      for (var m = p.a; m <= p.b && m <= today(); m = addM(m, 1)) { var y = sum(m, minS(monthEnd(m), today())); h += kv(MONL[pd(m).getMonth()], y.gross ? money0(y.gross) + ' <span class="mut tiny">net ' + money0(y.net) + '</span>' : '-', y.gross ? '' : 'mut'); }
-    }
-    var pl = Object.keys(r.plat);
-    if (pl.length > 1) { h += '<div class="sub2">By app</div>'; pl.sort(function (a, b) { return r.plat[b] - r.plat[a]; }).forEach(function (k) { h += '<div class="hb"><div class="row"><span>' + esc(k) + '</span><b>' + money0(r.plat[k]) + '</b></div><div class="bar"><div style="width:' + pct(r.plat[k], r.gross) + '%"></div></div></div>'; }); }
-    if (ui.ov === 'week') h += '<button class="btn block sm" style="margin-top:12px" data-act="openWeek" data-week="' + p.a + '">' + icon('edit') + 'Open this week</button>';
-    h += '</div>';
-  }
-  return h + '</div>';
-}
-
 /* ---------- Settings ---------- */
 function vSettings() {
   var st = S.settings;
@@ -1086,6 +1123,11 @@ document.addEventListener('click', function (ev) {
     case 'delExp': if (confirm('Delete this cost?')) { del(S.expenses, id); done('Deleted', 'del'); } break;
     case 'delRec': if (confirm('Delete this regular cost? Past weeks will no longer include it.')) { del(S.recurring, id); done('Deleted', 'del'); } break;
     case 'saveSet': saveSet(el.getAttribute('data-k')); break;
+    case 'adjWeek': adjSheet(el.getAttribute('data-week'), el.getAttribute('data-c')); break;
+    case 'adjPick': document.getElementById('sv').value = el.getAttribute('data-v'); break;
+    case 'adjSave': { var av = num(val('sv')); if (av < 0) { toast('Enter 0 or more'); break; } adjSet(av); done('Saved for this week'); break; }
+    case 'adjReset': adjSet(null); done('Back to normal', 'ok'); break;
+    case 'homeRange': S.settings.homeRange = el.getAttribute('data-v'); save(); render(); snd('tap'); break;
     case 'addApp': {
       var nm = val('f_app').trim().slice(0, 24);
       if (!nm) { toast('Type the app name'); break; }
