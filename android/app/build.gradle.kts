@@ -17,8 +17,8 @@ android {
         applicationId = "com.drivebook.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10
-        versionName = "2.0.1"
+        versionCode = 11
+        versionName = "2.0.2"
     }
 
     signingConfigs {

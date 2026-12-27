@@ -2,7 +2,7 @@
 /* Hisaabat (formerly DriveBook): simple earnings and costs tracker for ride-hailing drivers.
    All data lives on the phone (localStorage, mirrored to a file by the Android app).
    Keep this file free of ?. and ?? : the oldest supported WebView is Chrome 69. */
-var VERSION = '2.0.1';
+var VERSION = '2.0.2';
 var KEY = 'drivebook.v1'; /* do not rename: existing data lives under this key */
 var NATIVE = window.DBNative || null;
 var IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -535,14 +535,19 @@ function vHome() {
   var nEnt = S.income.length + S.expenses.length;
   if (nEnt >= 10 && (!st.lastBackup || dayDiff(st.lastBackup, t) >= 14)) h += '<button class="note warn rowbtn" data-act="backup">' + icon('download') + '<span><b>Save a backup</b><br><span class="tiny">' + (st.lastBackup ? 'Last backup ' + dayDiff(st.lastBackup, t) + ' days ago.' : 'You have no backup yet.') + ' Tap to save one.</span></span></button>';
 
-  /* hero: speedometer for today */
-  var usual = B ? B.perDay : 0, G = gauge(d.gross, usual);
+  /* hero: total earned since the first entry; the ring is this week against your usual week; today below */
+  var firstD = S.income.reduce(function (m, x) { return x.date < m ? x.date : m; }, t), all = sum(firstD, t);
+  var past = [], pw0 = addD(ws, -7);
+  for (var k = 0; k < 8; k++) { var pr = sum(addD(pw0, -7 * k), addD(pw0, -7 * k + 6)); if (pr.gross > 0) past.push(pr.gross); }
+  var usualW = past.length ? past.reduce(function (q, v) { return q + v; }, 0) / past.length : 0, G = gauge(w.gross, usualW);
   h += '<div class="card hero"><div class="sheen"></div>' +
     '<div class="gauge">' + G.svg +
-    '<div class="mid"><div class="lbl">Earned today</div><div class="big glow-g" data-count="' + Math.round(d.gross) + '">' + bigMoney(0) + '</div>' +
-    '<div class="tiny mut">' + (usual ? (d.gross >= usual && d.gross ? 'Above your usual ' + money0(usual) : 'Usual day ' + money0(usual)) : 'Add today to start') + '</div></div>' +
+    '<div class="mid"><div class="lbl">Total earned</div><div class="big glow-g" data-count="' + Math.round(all.gross) + '">' + bigMoney(0) + '</div>' +
+    '<div class="tiny mut">' + (S.income.length ? 'since ' + pd(firstD).getDate() + ' ' + MON[pd(firstD).getMonth()] + ' ' + pd(firstD).getFullYear() + ' · net ' + money0(all.net) : 'Add your first day to start') + '</div>' +
+    '<div class="tiny" style="margin-top:6px;color:var(--cyan);font-weight:700">This week ' + money0(w.gross) + (usualW ? ' <span class="mut" style="font-weight:600">of usual ' + money0(usualW) + '</span>' : '') + '</div></div>' +
     '<div class="scale"><span>0</span><span>' + shortN(G.max) + '</span></div></div>' +
-    ro([['Net', money0(d.net), d.net < 0 ? 'neg' : ''], ['Costs', money0(d.work + d.livingVar)], ['Cash', money0(d.cash)]]) +
+    '<div class="sub2" style="margin-top:6px">Today</div>' +
+    ro([['Earned', money0(d.gross), 'pos'], ['Cash', money0(d.cash)], ['Costs', money0(d.work + d.livingVar)], ['Net', money0(d.net), d.net < 0 ? 'neg' : '']]) +
     '<div class="qa"><button class="pri" data-act="today">' + icon('coins') + 'Earned</button><button data-act="addFuel">' + icon('fuel') + 'Fuel</button><button data-act="addExp">' + icon('wallet') + 'Cost</button></div></div>';
 
   /* week */
