@@ -2,7 +2,7 @@
 /* Hisaabat (formerly DriveBook): simple earnings and costs tracker for ride-hailing drivers.
    All data lives on the phone (localStorage, mirrored to a file by the Android app).
    Keep this file free of ?. and ?? : the oldest supported WebView is Chrome 69. */
-var VERSION = '2.1.1';
+var VERSION = '2.1.2';
 var KEY = 'drivebook.v1'; /* do not rename: existing data lives under this key */
 var NATIVE = window.DBNative || null;
 var IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -442,49 +442,32 @@ function audioReady(cb) {
     var p = AC.resume(); if (p && p.then) p.then(function () { if (AC.state === 'running') cb(); }, function () { });
   } catch (e) { }
 }
-function engineBuf(kind) {
-  var sr = AC.sampleRate, len = kind === 'start' ? 3.4 : 1.6, n = Math.floor(sr * len), buf = AC.createBuffer(1, n, sr), o = buf.getChannelData(0);
-  var ph = 0, amp = 1, crankPh = 0, lp = 0, lp2 = 0, seed = 7;
-  function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647 * 2 - 1; }
-  for (var i = 0; i < n; i++) {
-    var t = i / sr, rpm, vol, crank = 0;
-    if (kind === 'start') {
-      if (t < 0.1) { rpm = 0; vol = 0; }
-      else if (t < 1.0) { rpm = 0; vol = 0; crank = 1; }                       /* starter motor */
-      else if (t < 1.25) { rpm = 300 + (t - 1.0) / 0.25 * 2100; vol = 0.6 + (t - 1.0) * 1.6; }   /* catches and revs */
-      else if (t < 2.1) { rpm = 2400 - (1 - Math.exp(-(t - 1.25) * 4)) * 1600; vol = 1; }   /* settles */
-      else { rpm = 800 + Math.sin(t * 7) * 15; vol = t > 2.9 ? Math.max(0, 1 - (t - 2.9) / 0.5) : 1; }   /* idle, fades */
-    } else {
-      rpm = Math.max(0, 800 * Math.exp(-t * 2.6) - 40); vol = t < 1.2 ? 1 - t / 1.4 : 0.1 * (1.6 - t);
-    }
-    var s = 0;
-    /* key click at the very start */
-    if (kind === 'start' && t < 0.012) s += rnd() * (1 - t / 0.012) * 0.6;
-    if (crank) {
-      /* starter: a whirring motor plus the engine being pushed through compression (rrr-rrr-rrr) */
-      crankPh += 9.5 / sr; var c = crankPh % 1;
-      var whir = Math.sin(2 * Math.PI * 170 * t + Math.sin(2 * Math.PI * 9.5 * t) * 2) * 0.18;
-      s += (whir + rnd() * 0.12) * (0.45 + 0.55 * Math.pow(Math.sin(Math.PI * c), 2)) * Math.min(1, (t - 0.1) * 10);
-    }
-    if (rpm > 0) {
-      /* 4 cylinders: two firings per turn; each firing is a short thump of noise and low tone */
-      ph += rpm / 60 * 2 / sr;
-      if (ph >= 1) { ph -= 1; amp = 0.8 + Math.random() * 0.4; }
-      var f = Math.exp(-ph * 7) * amp;
-      s += (f * (0.65 + rnd() * 0.35) - 0.18) * vol * 0.9;
-      s += Math.sin(2 * Math.PI * ph) * 0.12 * vol;
-    }
-    /* exhaust: two soft low-pass stages for a deep rumble */
-    lp += (s - lp) * 0.16; lp2 += (lp - lp2) * 0.22;
-    o[i] = lp2 * 1.6;
-  }
-  return buf;
+/* real recordings (public domain, see sounds/SOURCE.txt): the start, and a piece of idle that is slowed down for the switch-off */
+var SND = {};
+function loadSnd(name, cb) {
+  if (SND[name]) { cb(SND[name]); return; }
+  var x = new XMLHttpRequest(); x.open('GET', 'sounds/' + name + '.mp3'); x.responseType = 'arraybuffer';
+  x.onload = function () {
+    if (!x.response) return;
+    try {
+      var done = function (b) { SND[name] = b; cb(b); }, p = AC.decodeAudioData(x.response, done, function () { });
+      if (p && p.then) p.then(function () { }, function () { });
+    } catch (e) { }
+  };
+  try { x.send(); } catch (e) { }
 }
 function playEngine(kind) {
   audioReady(function () {
-    var src = AC.createBufferSource(), g = AC.createGain(), bass = AC.createBiquadFilter();
-    src.buffer = engineBuf(kind); bass.type = 'lowshelf'; bass.frequency.value = 160; bass.gain.value = 6; g.gain.value = 0.9;
-    src.connect(bass); bass.connect(g); g.connect(AC.destination); src.start();
+    loadSnd(kind === 'start' ? 'engine-start' : 'engine-idle', function (buf) {
+      var src = AC.createBufferSource(), g = AC.createGain(), t = AC.currentTime;
+      src.buffer = buf; src.connect(g); g.connect(AC.destination);
+      if (kind === 'start') g.gain.value = 1;
+      else { /* engine switched off: the idle runs down and dies */
+        src.playbackRate.setValueAtTime(1, t); src.playbackRate.exponentialRampToValueAtTime(0.35, t + 0.8);
+        g.gain.setValueAtTime(1, t); g.gain.linearRampToValueAtTime(0.0001, t + 0.85);
+      }
+      src.start(t);
+    });
   });
 }
 function startSound(force) {
@@ -1422,6 +1405,7 @@ load();
 save();
 render();
 setTimeout(function () { startSound(false); }, 350);
+setTimeout(function () { audioReady(function () { loadSnd('engine-idle', function () { }); }); }, 1500);
 ['touchend', 'click'].forEach(function (ev) { document.addEventListener(ev, function () { if (!started || !AC || AC.state !== 'running') { started = false; startSound(false); } }, { passive: true }); });
 syncReminder();
 if (!NATIVE && 'serviceWorker' in navigator && location.protocol === 'https:') { try { navigator.serviceWorker.register('sw.js'); } catch (e) { } }

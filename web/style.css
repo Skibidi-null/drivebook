@@ -350,7 +350,7 @@ details.more summary::-webkit-details-marker{display:none}
 .garage .whl::after{content:"";position:absolute;left:0;top:0;right:0;bottom:0;border-radius:50%;background:radial-gradient(circle,rgba(200,240,255,.12),rgba(0,0,0,0) 62%)}
 @keyframes spin{to{-webkit-transform:rotate(360deg);transform:rotate(360deg)}}@-webkit-keyframes spin{to{-webkit-transform:rotate(360deg)}}
 .garage .shadow{position:absolute;left:6%;right:6%;bottom:-6px;height:14px;border-radius:50%;background:radial-gradient(closest-side,rgba(0,0,0,.75),rgba(0,0,0,0));}
-.garage .beam{position:absolute;right:-60px;top:38%;width:90px;height:34%;background:linear-gradient(90deg,rgba(220,250,255,.45),rgba(54,231,255,0));-webkit-clip-path:polygon(0 35%,100% 0,100% 100%,0 65%);clip-path:polygon(0 35%,100% 0,100% 100%,0 65%);-webkit-animation:beam 2.4s ease-in-out infinite alternate;animation:beam 2.4s ease-in-out infinite alternate}
+.garage .beam{position:absolute;right:-60px;top:38%;width:90px;height:34%;background:linear-gradient(90deg,rgba(220,250,255,.45),rgba(54,231,255,0));-webkit-clip-path:polygon(0 35%,100% 0,100% 100%,0 65%);clip-path:polygon(0 35%,100% 0,100% 100%,0 65%);opacity:.8}
 @keyframes beam{from{opacity:.5}to{opacity:1}}@-webkit-keyframes beam{from{opacity:.5}to{opacity:1}}
 .garage .gtag{position:absolute;left:16px;top:13px}
 .garage .gtag b{display:block;font-family:Orbitron,Rajdhani,sans-serif;font-size:11.5px;letter-spacing:.2em}
