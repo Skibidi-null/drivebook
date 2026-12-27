@@ -2,7 +2,7 @@
 /* Hisaabat (formerly DriveBook): simple earnings and costs tracker for ride-hailing drivers.
    All data lives on the phone (localStorage, mirrored to a file by the Android app).
    Keep this file free of ?. and ?? : the oldest supported WebView is Chrome 69. */
-var VERSION = '2.1';
+var VERSION = '2.1.1';
 var KEY = 'drivebook.v1'; /* do not rename: existing data lives under this key */
 var NATIVE = window.DBNative || null;
 var IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -409,8 +409,8 @@ function snd(kind) {
 /* ---------- your car on the home screen ---------- */
 /* img: rendered side view (transparent); w: tyre circles in image pixels [cx, cy, r] for the spinning wheels */
 var CARS = {
-  prius: { n: 'Toyota Prius', y: '2013 to 2015', img: 'cars/prius.webp', W: 1264, H: 458, w: [[225.5, 341.8, 113.5], [1003.7, 341.8, 113.5]] },
-  auris: { n: 'Toyota Auris Touring Sports', y: '2013 to 2015', img: 'cars/auris.webp', W: 1263, H: 415, w: [[260.1, 310.4, 100.3], [992.7, 310.4, 100.3]] }
+  prius: { n: 'Toyota Prius', y: '2013 to 2015', img: 'cars/prius.webp', W: 1264, H: 458, w: [[221.5, 353.8, 113.5], [1004.7, 354.8, 113.5]] },
+  auris: { n: 'Toyota Auris Touring Sports', y: '2013 to 2015', img: 'cars/auris.webp', W: 1263, H: 415, w: [[258.6, 319.4, 100.3], [995, 313, 100.3]] }
 };
 function carKind() { var k = S.settings.car; return k === 'none' ? null : CARS[k] ? k : 'prius'; }
 function skyline() {
@@ -421,61 +421,88 @@ function skyline() {
 function garage() {
   var k = carKind(); if (!k) return '';
   var c = CARS[k], bw = Math.min(Math.max(240, (window.innerWidth || 360) - 64), 500), sc = bw / c.W, bh = c.H * sc;
+  /* plain black tyres over the picture's wheels, matching the black body: no rims, no marks */
   var wheels = c.w.map(function (q) {
-    var rr = q[2] * 0.72, d = rr * 2 * sc;
-    return '<div class="whl" style="left:' + ((q[0] - rr) * sc).toFixed(1) + 'px;top:' + ((q[1] - rr) * sc).toFixed(1) + 'px;width:' + d.toFixed(1) + 'px;height:' + d.toFixed(1) + 'px;' +
-      'background-image:url(' + c.img + ');background-size:' + bw.toFixed(1) + 'px ' + bh.toFixed(1) + 'px;background-position:' + (-(q[0] - rr) * sc).toFixed(1) + 'px ' + (-(q[1] - rr) * sc).toFixed(1) + 'px"></div>';
+    var R = q[2] * sc;
+    return '<div class="tyre" style="left:' + (q[0] * sc - R).toFixed(1) + 'px;top:' + (q[1] * sc - R).toFixed(1) + 'px;width:' + (R * 2).toFixed(1) + 'px;height:' + (R * 2).toFixed(1) + 'px"></div>';
   }).join('');
   return '<div class="garage">' + skyline() + '<div class="streak a"></div><div class="streak b"></div><div class="road"><div class="lane"></div></div>' +
     '<div class="carbox" style="width:' + bw.toFixed(0) + 'px;height:' + bh.toFixed(0) + 'px;margin-left:' + (-bw / 2).toFixed(0) + 'px">' +
     '<div class="shadow"></div><div class="beam"></div><img class="body" src="' + c.img + '" alt="">' + wheels + '</div>' +
     '</div>';
 }
-/* electric start: "ready" chime, a soft relay click, then a rising motor whine */
+/* car sounds: a real-style petrol engine start (key, starter cranking, catch, short rev, idle) and switch-off.
+   Built sample by sample, so it sounds like an engine and not like a synth. */
 var started = false;
+function audioReady(cb) {
+  try {
+    var A = window.AudioContext || window.webkitAudioContext; if (!A) return;
+    AC = AC || new A();
+    if (AC.state === 'running') { cb(); return; }
+    var p = AC.resume(); if (p && p.then) p.then(function () { if (AC.state === 'running') cb(); }, function () { });
+  } catch (e) { }
+}
+function engineBuf(kind) {
+  var sr = AC.sampleRate, len = kind === 'start' ? 3.4 : 1.6, n = Math.floor(sr * len), buf = AC.createBuffer(1, n, sr), o = buf.getChannelData(0);
+  var ph = 0, amp = 1, crankPh = 0, lp = 0, lp2 = 0, seed = 7;
+  function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647 * 2 - 1; }
+  for (var i = 0; i < n; i++) {
+    var t = i / sr, rpm, vol, crank = 0;
+    if (kind === 'start') {
+      if (t < 0.1) { rpm = 0; vol = 0; }
+      else if (t < 1.0) { rpm = 0; vol = 0; crank = 1; }                       /* starter motor */
+      else if (t < 1.25) { rpm = 300 + (t - 1.0) / 0.25 * 2100; vol = 0.6 + (t - 1.0) * 1.6; }   /* catches and revs */
+      else if (t < 2.1) { rpm = 2400 - (1 - Math.exp(-(t - 1.25) * 4)) * 1600; vol = 1; }   /* settles */
+      else { rpm = 800 + Math.sin(t * 7) * 15; vol = t > 2.9 ? Math.max(0, 1 - (t - 2.9) / 0.5) : 1; }   /* idle, fades */
+    } else {
+      rpm = Math.max(0, 800 * Math.exp(-t * 2.6) - 40); vol = t < 1.2 ? 1 - t / 1.4 : 0.1 * (1.6 - t);
+    }
+    var s = 0;
+    /* key click at the very start */
+    if (kind === 'start' && t < 0.012) s += rnd() * (1 - t / 0.012) * 0.6;
+    if (crank) {
+      /* starter: a whirring motor plus the engine being pushed through compression (rrr-rrr-rrr) */
+      crankPh += 9.5 / sr; var c = crankPh % 1;
+      var whir = Math.sin(2 * Math.PI * 170 * t + Math.sin(2 * Math.PI * 9.5 * t) * 2) * 0.18;
+      s += (whir + rnd() * 0.12) * (0.45 + 0.55 * Math.pow(Math.sin(Math.PI * c), 2)) * Math.min(1, (t - 0.1) * 10);
+    }
+    if (rpm > 0) {
+      /* 4 cylinders: two firings per turn; each firing is a short thump of noise and low tone */
+      ph += rpm / 60 * 2 / sr;
+      if (ph >= 1) { ph -= 1; amp = 0.8 + Math.random() * 0.4; }
+      var f = Math.exp(-ph * 7) * amp;
+      s += (f * (0.65 + rnd() * 0.35) - 0.18) * vol * 0.9;
+      s += Math.sin(2 * Math.PI * ph) * 0.12 * vol;
+    }
+    /* exhaust: two soft low-pass stages for a deep rumble */
+    lp += (s - lp) * 0.16; lp2 += (lp - lp2) * 0.22;
+    o[i] = lp2 * 1.6;
+  }
+  return buf;
+}
+function playEngine(kind) {
+  audioReady(function () {
+    var src = AC.createBufferSource(), g = AC.createGain(), bass = AC.createBiquadFilter();
+    src.buffer = engineBuf(kind); bass.type = 'lowshelf'; bass.frequency.value = 160; bass.gain.value = 6; g.gain.value = 0.9;
+    src.connect(bass); bass.connect(g); g.connect(AC.destination); src.start();
+  });
+}
 function startSound(force) {
   if (!force && started) return;
   started = true;
-  try {
-    var A = window.AudioContext || window.webkitAudioContext; if (!A) return;
-    AC = AC || new A(); if (AC.state === 'suspended') AC.resume();
-    if (AC.state === 'suspended' && !force) { started = false; return; }
-    var t = AC.currentTime + 0.05;
-    function tone(f, at, len, vol, type) { var o = AC.createOscillator(), g = AC.createGain(); o.type = type || 'sine'; o.frequency.setValueAtTime(f, t + at); g.gain.setValueAtTime(0.0001, t + at); g.gain.exponentialRampToValueAtTime(vol, t + at + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + at + len); o.connect(g); g.connect(AC.destination); o.start(t + at); o.stop(t + at + len + 0.05); }
-    tone(1046, 0, 0.35, 0.12); tone(1568, 0.12, 0.45, 0.1);
-    tone(70, 0.42, 0.22, 0.18, 'triangle');
-    var o = AC.createOscillator(), o2 = AC.createOscillator(), f = AC.createBiquadFilter(), g = AC.createGain(), g2 = AC.createGain();
-    o.type = 'sawtooth'; o2.type = 'sine';
-    o.frequency.setValueAtTime(110, t + 0.5); o.frequency.exponentialRampToValueAtTime(820, t + 2.0);
-    o2.frequency.setValueAtTime(225, t + 0.5); o2.frequency.exponentialRampToValueAtTime(1660, t + 2.0);
-    f.type = 'lowpass'; f.Q.value = 7; f.frequency.setValueAtTime(500, t + 0.5); f.frequency.exponentialRampToValueAtTime(3200, t + 2.0);
-    g.gain.setValueAtTime(0.0001, t + 0.5); g.gain.exponentialRampToValueAtTime(0.07, t + 0.9); g.gain.exponentialRampToValueAtTime(0.045, t + 1.7); g.gain.exponentialRampToValueAtTime(0.0001, t + 2.4);
-    g2.gain.setValueAtTime(0.0001, t + 0.5); g2.gain.exponentialRampToValueAtTime(0.03, t + 1.0); g2.gain.exponentialRampToValueAtTime(0.0001, t + 2.3);
-    o.connect(f); f.connect(g); g.connect(AC.destination); o2.connect(g2); g2.connect(AC.destination);
-    o.start(t + 0.5); o2.start(t + 0.5); o.stop(t + 2.5); o2.stop(t + 2.5);
-    /* air rushing past */
-    var n = AC.createBufferSource(), buf = AC.createBuffer(1, AC.sampleRate * 2, AC.sampleRate), ch = buf.getChannelData(0);
-    for (var i = 0; i < ch.length; i++) ch[i] = Math.random() * 2 - 1;
-    n.buffer = buf; var bp = AC.createBiquadFilter(), gn = AC.createGain(); bp.type = 'bandpass'; bp.Q.value = 1.2;
-    bp.frequency.setValueAtTime(400, t + 0.8); bp.frequency.exponentialRampToValueAtTime(2400, t + 2.2);
-    gn.gain.setValueAtTime(0.0001, t + 0.8); gn.gain.exponentialRampToValueAtTime(0.035, t + 1.6); gn.gain.exponentialRampToValueAtTime(0.0001, t + 2.6);
-    n.connect(bp); bp.connect(gn); gn.connect(AC.destination); n.start(t + 0.8); n.stop(t + 2.7);
-  } catch (e) { started = false; }
+  var A = window.AudioContext || window.webkitAudioContext; if (!A) return;
+  try { AC = AC || new A(); } catch (e) { return; }
+  if (AC.state !== 'running' && !force) {
+    /* iPhone: the sound can only wake up during a tap, so wait for the first tap */
+    var p = AC.resume(); if (p && p.then) p.then(function () { if (AC.state === 'running') playEngine('start'); else started = false; }, function () { started = false; });
+    else started = false;
+    setTimeout(function () { if (AC.state !== 'running') started = false; }, 300);
+    return;
+  }
+  playEngine('start');
 }
-/* car switching off: a falling motor note and a soft low chime; plays once when you leave the app */
 function stopSound() {
-  try {
-    var A = window.AudioContext || window.webkitAudioContext; if (!A) return false;
-    AC = AC || new A(); if (AC.state === 'suspended') AC.resume();
-    if (AC.state === 'suspended') return false;
-    var t = AC.currentTime + 0.02, o = AC.createOscillator(), f = AC.createBiquadFilter(), g = AC.createGain();
-    o.type = 'sawtooth'; o.frequency.setValueAtTime(700, t); o.frequency.exponentialRampToValueAtTime(70, t + 0.75);
-    f.type = 'lowpass'; f.Q.value = 6; f.frequency.setValueAtTime(2600, t); f.frequency.exponentialRampToValueAtTime(300, t + 0.75);
-    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.06, t + 0.05); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.8);
-    o.connect(f); f.connect(g); g.connect(AC.destination); o.start(t); o.stop(t + 0.85);
-    [[784, 0.15], [523, 0.32]].forEach(function (n) { var q = AC.createOscillator(), h = AC.createGain(); q.type = 'sine'; q.frequency.setValueAtTime(n[0], t + n[1]); h.gain.setValueAtTime(0.0001, t + n[1]); h.gain.exponentialRampToValueAtTime(0.09, t + n[1] + 0.02); h.gain.exponentialRampToValueAtTime(0.0001, t + n[1] + 0.4); q.connect(h); h.connect(AC.destination); q.start(t + n[1]); q.stop(t + n[1] + 0.45); });
-    return true;
-  } catch (e) { return false; }
+  try { if (!AC || AC.state !== 'running') return false; playEngine('stop'); return true; } catch (e) { return false; }
 }
 function flash() { var f = document.getElementById('flash'); f.className = ''; void f.offsetWidth; f.className = 'go'; }
 
@@ -1395,8 +1422,7 @@ load();
 save();
 render();
 setTimeout(function () { startSound(false); }, 350);
-document.addEventListener('touchstart', function () { startSound(false); }, { passive: true, once: true });
-document.addEventListener('mousedown', function () { startSound(false); }, { once: true });
+['touchend', 'click'].forEach(function (ev) { document.addEventListener(ev, function () { if (!started || !AC || AC.state !== 'running') { started = false; startSound(false); } }, { passive: true }); });
 syncReminder();
 if (!NATIVE && 'serviceWorker' in navigator && location.protocol === 'https:') { try { navigator.serviceWorker.register('sw.js'); } catch (e) { } }
 document.addEventListener('visibilitychange', function () {
