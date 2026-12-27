@@ -1,2 +1,7 @@
-engine-start.mp3 and engine-idle.mp3 are cut from "Starting a car and driving.ogg" by stephan, Wikimedia Commons, public domain:
-https://commons.wikimedia.org/wiki/File:Starting_a_car_and_driving.ogg
+Sounds used in Hisaabat:
+- Starter cranking: cut from "Starting a car and driving.ogg" by stephan, Wikimedia Commons, public domain.
+  https://commons.wikimedia.org/wiki/File:Starting_a_car_and_driving.ogg
+- Mercedes-Benz G63 V8 engine and idle: cut from "Mercedes-Benz G63 - engine and exhaust sound (YouTube gQpcuxAI 6U).opus"
+  by DEXi (YouTube), Wikimedia Commons, licensed CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/).
+  https://commons.wikimedia.org/wiki/File:Mercedes-Benz_G63_-_engine_and_exhaust_sound_(YouTube_gQpcuxAI_6U).opus
+  Changes: trimmed, joined with the starter sound, faded and volume levelled.

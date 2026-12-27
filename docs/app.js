@@ -2,7 +2,7 @@
 /* Hisaabat (formerly DriveBook): simple earnings and costs tracker for ride-hailing drivers.
    All data lives on the phone (localStorage, mirrored to a file by the Android app).
    Keep this file free of ?. and ?? : the oldest supported WebView is Chrome 69. */
-var VERSION = '2.1.2';
+var VERSION = '2.1.3';
 var KEY = 'drivebook.v1'; /* do not rename: existing data lives under this key */
 var NATIVE = window.DBNative || null;
 var IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -945,7 +945,8 @@ function vSettings() {
     '<button data-act="wipe"><span class="lt neg">Delete all data</span>' + icon('trash') + '</button></div>';
   h += '<div class="sech">About</div><div class="set">' +
     (NATIVE && NATIVE.checkUpdate ? '<button data-act="update"><span class="lt">Check for updates<small>Updates also download by themselves</small></span>' + icon('refresh') + '</button>' : '') +
-    '<div class="li"><span class="lt">Hisaabat<small>Your data stays on this phone. Nothing is sent anywhere.</small></span></div></div>';
+    '<div class="li"><span class="lt">Hisaabat<small>Your data stays on this phone. Nothing is sent anywhere.</small></span></div>' +
+    '<div class="li"><span class="lt">Sounds<small>Mercedes-Benz G63 engine by DEXi (YouTube), CC BY 3.0, via Wikimedia Commons. Starter sound by stephan, public domain.</small></span></div></div>';
   h += '<input type="file" id="fileIn" accept=".json,application/json,text/plain,*/*" style="display:none">';
   return h;
 }
