@@ -85,6 +85,7 @@ class MainActivity : ComponentActivity() {
             allowContentAccess = true
             setSupportZoom(false)
             textZoom = 100
+            mediaPlaybackRequiresUserGesture = false /* the start sound plays when the app opens */
         }
         web.addJavascriptInterface(Bridge(this), "DBNative")
         web.webViewClient = object : WebViewClient() {
@@ -112,7 +113,10 @@ class MainActivity : ComponentActivity() {
         }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                web.evaluateJavascript("window.dbBack?window.dbBack():'exit'") { r -> if (r == null || r.contains("exit")) finish() }
+                web.evaluateJavascript("window.dbBack?window.dbBack():'exit'") { r ->
+                    if (r == null || r.contains("exit")) finish()
+                    else if (r.contains("later")) web.postDelayed({ finish() }, 850) /* the switch-off sound plays first */
+                }
             }
         })
         Updater.emit = { o -> runJs("window.dbUpdate&&window.dbUpdate(" + o.toString() + ")") }

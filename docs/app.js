@@ -2,7 +2,7 @@
 /* Hisaabat (formerly DriveBook): simple earnings and costs tracker for ride-hailing drivers.
    All data lives on the phone (localStorage, mirrored to a file by the Android app).
    Keep this file free of ?. and ?? : the oldest supported WebView is Chrome 69. */
-var VERSION = '2.0.3';
+var VERSION = '2.1';
 var KEY = 'drivebook.v1'; /* do not rename: existing data lives under this key */
 var NATIVE = window.DBNative || null;
 var IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -406,6 +406,77 @@ function snd(kind) {
     });
   } catch (e) { }
 }
+/* ---------- your car on the home screen ---------- */
+/* img: rendered side view (transparent); w: tyre circles in image pixels [cx, cy, r] for the spinning wheels */
+var CARS = {
+  prius: { n: 'Toyota Prius', y: '2013 to 2015', img: 'cars/prius.webp', W: 1264, H: 458, w: [[225.5, 341.8, 113.5], [1003.7, 341.8, 113.5]] },
+  auris: { n: 'Toyota Auris Touring Sports', y: '2013 to 2015', img: 'cars/auris.webp', W: 1263, H: 415, w: [[260.1, 310.4, 100.3], [992.7, 310.4, 100.3]] }
+};
+function carKind() { var k = S.settings.car; return k === 'none' ? null : CARS[k] ? k : 'prius'; }
+function skyline() {
+  var r = '', x = 0, i = 0;
+  while (x < 800) { var w = 18 + (i * 37) % 30, h = 16 + (i * 53) % 46; r += '<rect x="' + x + '" y="' + (64 - h) + '" width="' + w + '" height="' + h + '"/>'; if (i % 3 === 0) r += '<rect class="wl" x="' + (x + 5) + '" y="' + (68 - h) + '" width="3" height="3"/>'; x += w + 4; i++; }
+  return '<svg class="sky" viewBox="0 0 1600 64" preserveAspectRatio="none"><g>' + r + '</g><g transform="translate(800 0)">' + r + '</g></svg>';
+}
+function garage() {
+  var k = carKind(); if (!k) return '';
+  var c = CARS[k], bw = Math.min(Math.max(240, (window.innerWidth || 360) - 64), 500), sc = bw / c.W, bh = c.H * sc;
+  var wheels = c.w.map(function (q) {
+    var rr = q[2] * 0.72, d = rr * 2 * sc;
+    return '<div class="whl" style="left:' + ((q[0] - rr) * sc).toFixed(1) + 'px;top:' + ((q[1] - rr) * sc).toFixed(1) + 'px;width:' + d.toFixed(1) + 'px;height:' + d.toFixed(1) + 'px;' +
+      'background-image:url(' + c.img + ');background-size:' + bw.toFixed(1) + 'px ' + bh.toFixed(1) + 'px;background-position:' + (-(q[0] - rr) * sc).toFixed(1) + 'px ' + (-(q[1] - rr) * sc).toFixed(1) + 'px"></div>';
+  }).join('');
+  return '<div class="garage">' + skyline() + '<div class="streak a"></div><div class="streak b"></div><div class="road"><div class="lane"></div></div>' +
+    '<div class="carbox" style="width:' + bw.toFixed(0) + 'px;height:' + bh.toFixed(0) + 'px;margin-left:' + (-bw / 2).toFixed(0) + 'px">' +
+    '<div class="shadow"></div><div class="beam"></div><img class="body" src="' + c.img + '" alt="">' + wheels + '</div>' +
+    '</div>';
+}
+/* electric start: "ready" chime, a soft relay click, then a rising motor whine */
+var started = false;
+function startSound(force) {
+  if (!force && started) return;
+  started = true;
+  try {
+    var A = window.AudioContext || window.webkitAudioContext; if (!A) return;
+    AC = AC || new A(); if (AC.state === 'suspended') AC.resume();
+    if (AC.state === 'suspended' && !force) { started = false; return; }
+    var t = AC.currentTime + 0.05;
+    function tone(f, at, len, vol, type) { var o = AC.createOscillator(), g = AC.createGain(); o.type = type || 'sine'; o.frequency.setValueAtTime(f, t + at); g.gain.setValueAtTime(0.0001, t + at); g.gain.exponentialRampToValueAtTime(vol, t + at + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + at + len); o.connect(g); g.connect(AC.destination); o.start(t + at); o.stop(t + at + len + 0.05); }
+    tone(1046, 0, 0.35, 0.12); tone(1568, 0.12, 0.45, 0.1);
+    tone(70, 0.42, 0.22, 0.18, 'triangle');
+    var o = AC.createOscillator(), o2 = AC.createOscillator(), f = AC.createBiquadFilter(), g = AC.createGain(), g2 = AC.createGain();
+    o.type = 'sawtooth'; o2.type = 'sine';
+    o.frequency.setValueAtTime(110, t + 0.5); o.frequency.exponentialRampToValueAtTime(820, t + 2.0);
+    o2.frequency.setValueAtTime(225, t + 0.5); o2.frequency.exponentialRampToValueAtTime(1660, t + 2.0);
+    f.type = 'lowpass'; f.Q.value = 7; f.frequency.setValueAtTime(500, t + 0.5); f.frequency.exponentialRampToValueAtTime(3200, t + 2.0);
+    g.gain.setValueAtTime(0.0001, t + 0.5); g.gain.exponentialRampToValueAtTime(0.07, t + 0.9); g.gain.exponentialRampToValueAtTime(0.045, t + 1.7); g.gain.exponentialRampToValueAtTime(0.0001, t + 2.4);
+    g2.gain.setValueAtTime(0.0001, t + 0.5); g2.gain.exponentialRampToValueAtTime(0.03, t + 1.0); g2.gain.exponentialRampToValueAtTime(0.0001, t + 2.3);
+    o.connect(f); f.connect(g); g.connect(AC.destination); o2.connect(g2); g2.connect(AC.destination);
+    o.start(t + 0.5); o2.start(t + 0.5); o.stop(t + 2.5); o2.stop(t + 2.5);
+    /* air rushing past */
+    var n = AC.createBufferSource(), buf = AC.createBuffer(1, AC.sampleRate * 2, AC.sampleRate), ch = buf.getChannelData(0);
+    for (var i = 0; i < ch.length; i++) ch[i] = Math.random() * 2 - 1;
+    n.buffer = buf; var bp = AC.createBiquadFilter(), gn = AC.createGain(); bp.type = 'bandpass'; bp.Q.value = 1.2;
+    bp.frequency.setValueAtTime(400, t + 0.8); bp.frequency.exponentialRampToValueAtTime(2400, t + 2.2);
+    gn.gain.setValueAtTime(0.0001, t + 0.8); gn.gain.exponentialRampToValueAtTime(0.035, t + 1.6); gn.gain.exponentialRampToValueAtTime(0.0001, t + 2.6);
+    n.connect(bp); bp.connect(gn); gn.connect(AC.destination); n.start(t + 0.8); n.stop(t + 2.7);
+  } catch (e) { started = false; }
+}
+/* car switching off: a falling motor note and a soft low chime; plays once when you leave the app */
+function stopSound() {
+  try {
+    var A = window.AudioContext || window.webkitAudioContext; if (!A) return false;
+    AC = AC || new A(); if (AC.state === 'suspended') AC.resume();
+    if (AC.state === 'suspended') return false;
+    var t = AC.currentTime + 0.02, o = AC.createOscillator(), f = AC.createBiquadFilter(), g = AC.createGain();
+    o.type = 'sawtooth'; o.frequency.setValueAtTime(700, t); o.frequency.exponentialRampToValueAtTime(70, t + 0.75);
+    f.type = 'lowpass'; f.Q.value = 6; f.frequency.setValueAtTime(2600, t); f.frequency.exponentialRampToValueAtTime(300, t + 0.75);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.06, t + 0.05); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.8);
+    o.connect(f); f.connect(g); g.connect(AC.destination); o.start(t); o.stop(t + 0.85);
+    [[784, 0.15], [523, 0.32]].forEach(function (n) { var q = AC.createOscillator(), h = AC.createGain(); q.type = 'sine'; q.frequency.setValueAtTime(n[0], t + n[1]); h.gain.setValueAtTime(0.0001, t + n[1]); h.gain.exponentialRampToValueAtTime(0.09, t + n[1] + 0.02); h.gain.exponentialRampToValueAtTime(0.0001, t + n[1] + 0.4); q.connect(h); h.connect(AC.destination); q.start(t + n[1]); q.stop(t + n[1] + 0.45); });
+    return true;
+  } catch (e) { return false; }
+}
 function flash() { var f = document.getElementById('flash'); f.className = ''; void f.offsetWidth; f.className = 'go'; }
 
 /* ---------- UI plumbing ---------- */
@@ -483,7 +554,9 @@ document.getElementById('scrim').addEventListener('click', function () { closeSh
 window.dbBack = function () {
   if (sheetOpen) { closeSheet(); return 'ok'; }
   if (tab !== 'home') { go('home'); return 'ok'; }
-  return 'exit';
+  /* leaving: let the car switch off first */
+  started = false;
+  return stopSound() ? 'later' : 'exit';
 };
 
 /* ---------- building blocks ---------- */
@@ -571,6 +644,8 @@ function vHome() {
   if (!NATIVE && IOS && !STANDALONE) h += '<div class="note">' + '<b>Install on iPhone:</b> tap the Share button ' + icon('share') + ' in Safari, then <b>Add to Home Screen</b>. It then opens like an app and works offline.</div>';
   var nEnt = S.income.length + S.expenses.length;
   if (nEnt >= 10 && (!st.lastBackup || dayDiff(st.lastBackup, t) >= 14)) h += '<button class="note warn rowbtn" data-act="backup">' + icon('download') + '<span><b>Save a backup</b><br><span class="tiny">' + (st.lastBackup ? 'Last backup ' + dayDiff(st.lastBackup, t) + ' days ago.' : 'You have no backup yet.') + ' Tap to save one.</span></span></button>';
+
+  h += garage();
 
   /* hero: total earned since the first entry; the ring is this week against your usual week; today below */
   var firstD = S.income.reduce(function (m, x) { return x.date < m ? x.date : m; }, t), all = sum(firstD, t);
@@ -850,7 +925,8 @@ function vSettings() {
   h += '<div class="sech">Reminder and feel</div><div class="set">';
   if (NATIVE) h += '<div class="li"><span class="lt">Nightly reminder<small>' + (st.remind ? 'Every night at ' + (st.remindTime === '00:00' ? '12 am (midnight)' : st.remindTime) : 'Off') + '</small></span><button class="tg ' + (st.remind ? 'on' : '') + '" data-act="remind"></button></div>' + (st.remind ? setRow('remindTime', 'Reminder time', st.remindTime) : '');
   else h += '<button data-act="ics"><span class="lt">Nightly reminder at 12 am<small>' + (IOS ? 'Adds a daily alert to your iPhone Calendar' : 'Adds a daily alert to your calendar') + '</small></span>' + icon('bell') + '</button>';
-  h += '<div class="li"><span class="lt">Sounds<small>A short chime when you save</small></span><button class="tg ' + (st.sound ? 'on' : '') + '" data-act="sound"></button></div>' +
+  h += setRow('car', 'Your car', carKind() ? CARS[carKind()].n.replace('Toyota ', '') : 'No car') +
+    '<div class="li"><span class="lt">Sounds<small>A short chime when you save</small></span><button class="tg ' + (st.sound ? 'on' : '') + '" data-act="sound"></button></div>' +
     '<div class="li"><span class="lt">Moving lights<small>Background animation</small></span><button class="tg ' + (st.motion ? 'on' : '') + '" data-act="motion"></button></div></div>';
   h += '<div class="sech">Your data</div><div class="set">' +
     '<button data-act="backup"><span class="lt">Save a backup<small>' + (st.lastBackup ? 'Last saved ' + fmtDate(st.lastBackup) : 'Never saved. Do this every week or two.') + '</small></span>' + icon('download') + '</button>' +
@@ -874,6 +950,9 @@ function editSetting(k) {
     html = numSheet(k === 'carRent' ? 'Car rent per week' : 'Fleet fee per week', 'Counted every week and taken from your payout by the fleet. The new amount counts from this week on. Put 0 if you do not pay it any more.', rc ? num(rc.amount) : '', st.cur);
   }
   else if (k === 'apps') html = appsSheet();
+  else if (k === 'car') html = '<div class="sh-title"><h2>Your car</h2></div>' + Object.keys(CARS).map(function (q) {
+      return '<button class="carpick' + (carKind() === q ? ' on' : '') + '" data-act="pickCar" data-v="' + q + '"><img src="' + CARS[q].img + '" alt=""><span><b>' + CARS[q].n + '</b><small>' + CARS[q].y + '</small></span></button>';
+    }).join('') + '<button class="carpick' + (!carKind() ? ' on' : '') + '" data-act="pickCar" data-v="none"><span><b>No car</b><small>Hide the car on the home screen</small></span></button>';
   else if (k === 'uberPct') html = numSheet('Uber fee', 'Only used when you enter full fares.', st.uberPct, '%');
   else if (k === 'partnerPct') html = numSheet('Partner fee', 'If your fleet takes a % of your earnings, enter it here. If they take a fixed amount, leave this at 0 and type what they took in the Week screen.', st.partnerPct, '%');
   else if (k === 'taxPct') html = numSheet('Tax / ZUS', 'This % of your earnings is kept aside so your net is real. For example ryczałt 8.5%. Put 0 if someone else pays it.', st.taxPct, '%');
@@ -1127,6 +1206,7 @@ document.addEventListener('click', function (ev) {
     case 'adjPick': document.getElementById('sv').value = el.getAttribute('data-v'); break;
     case 'adjSave': { var av = num(val('sv')); if (av < 0) { toast('Enter 0 or more'); break; } adjSet(av); done('Saved for this week'); break; }
     case 'adjReset': adjSet(null); done('Back to normal', 'ok'); break;
+    case 'pickCar': S.settings.car = el.getAttribute('data-v'); save(); closeSheet(); render(); if (carKind()) startSound(true); else snd('ok'); break;
     case 'homeRange': S.settings.homeRange = el.getAttribute('data-v'); save(); render(); snd('tap'); break;
     case 'addApp': {
       var nm = val('f_app').trim().slice(0, 24);
@@ -1314,6 +1394,13 @@ window.dbUpdate = function (o) {
 load();
 save();
 render();
+setTimeout(function () { startSound(false); }, 350);
+document.addEventListener('touchstart', function () { startSound(false); }, { passive: true, once: true });
+document.addEventListener('mousedown', function () { startSound(false); }, { once: true });
 syncReminder();
 if (!NATIVE && 'serviceWorker' in navigator && location.protocol === 'https:') { try { navigator.serviceWorker.register('sw.js'); } catch (e) { } }
-document.addEventListener('visibilitychange', function () { if (!document.hidden && !sheetOpen) { load(); render(); } });
+document.addEventListener('visibilitychange', function () {
+  if (document.hidden) { if (started) stopSound(); started = false; return; }
+  startSound(false);
+  if (!sheetOpen) { load(); render(); }
+});

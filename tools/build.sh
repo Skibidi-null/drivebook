@@ -3,9 +3,10 @@
 set -e
 cd "$(dirname "$0")/.."
 FILES="index.html style.css app.js icon.svg icon-180.png icon-192.png icon-512.png manifest.webmanifest sw.js reminder.ics"
-rm -rf android/app/src/main/assets/www && mkdir -p android/app/src/main/assets/www/fonts docs/fonts
+rm -rf android/app/src/main/assets/www && mkdir -p android/app/src/main/assets/www/fonts android/app/src/main/assets/www/cars docs/fonts docs/cars
 for f in $FILES; do cp web/$f android/app/src/main/assets/www/; cp web/$f docs/; done
 cp web/fonts/* android/app/src/main/assets/www/fonts/; cp web/fonts/* docs/fonts/
+cp web/cars/* android/app/src/main/assets/www/cars/; cp web/cars/* docs/cars/
 rm -f android/app/src/main/assets/www/sw.js android/app/src/main/assets/www/manifest.webmanifest android/app/src/main/assets/www/reminder.ics
 [ "$1" = "web" ] && exit 0
 cd android && JAVA_HOME=$HOME/.local/opt/jdk17 ./gradlew -q assembleRelease
