@@ -2,7 +2,7 @@
 /* Hisaabat (formerly DriveBook): simple earnings and costs tracker for ride-hailing drivers.
    All data lives on the phone (localStorage, mirrored to a file by the Android app).
    Keep this file free of ?. and ?? : the oldest supported WebView is Chrome 69. */
-var VERSION = '2.0';
+var VERSION = '2.0.1';
 var KEY = 'drivebook.v1'; /* do not rename: existing data lives under this key */
 var NATIVE = window.DBNative || null;
 var IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -525,7 +525,7 @@ function dayBars(ws, onlyGross) {
 
 /* ---------- Home ---------- */
 function vHome() {
-  var t = today(), st = S.settings, dt = new Date(), hr = dt.getHours();
+  var t = today(), st = S.settings, dt = pd(t), hr = new Date().getHours(); /* dt is the work day (it starts at 04:00) */
   var d = sum(t, t), ws = weekStart(t), w = sum(ws, t), m = sum(monthStart(t), t);
   var pm = project(monthStart(t), monthEnd(t)), B = basis();
   var h = '<div class="top"><div><div class="brand">HISAA<b>BAT</b></div><div class="sub">' + WDL[dt.getDay()] + ' · ' + dt.getDate() + ' ' + MONL[dt.getMonth()] + '</div></div>' +
