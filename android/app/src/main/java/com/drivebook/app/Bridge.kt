@@ -24,7 +24,6 @@ class Bridge(private val act: MainActivity) {
         if (on) act.askNotifications()
     }
 
-    @JavascriptInterface fun setAlerts(json: String) = LimitAlerts.save(ctx, json)
     @JavascriptInterface fun askNotifications() = act.askNotifications()
 
     @JavascriptInterface fun widget(json: String) {
@@ -36,7 +35,8 @@ class Bridge(private val act: MainActivity) {
     @JavascriptInterface fun checkUpdate(manual: Boolean) = Updater.check(ctx, manual)
     @JavascriptInterface fun updateAction(a: String) {
         when (a) {
-            "download" -> Updater.download(ctx)
+            "download" -> Updater.download(ctx, true)
+            "install" -> Updater.install(ctx)
             "later" -> Updater.later(ctx)
             "permission" -> Updater.openPermission(ctx)
         }

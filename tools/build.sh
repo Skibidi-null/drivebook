@@ -1,11 +1,13 @@
 #!/bin/sh
-# Copies the web app into the Android app and the GitHub Pages folder, then builds the APK.
+# Copies the web app into the Android app and the GitHub Pages folder (the iPhone web app), then builds the APK.
 set -e
 cd "$(dirname "$0")/.."
-rm -rf android/app/src/main/assets/www && mkdir -p android/app/src/main/assets/www docs
-cp web/index.html web/style.css web/app.js web/icon.svg android/app/src/main/assets/www/
-cp web/index.html web/style.css web/app.js web/icon.svg docs/
+FILES="index.html style.css app.js icon.svg icon-180.png icon-192.png icon-512.png manifest.webmanifest sw.js reminder.ics"
+rm -rf android/app/src/main/assets/www && mkdir -p android/app/src/main/assets/www/fonts docs/fonts
+for f in $FILES; do cp web/$f android/app/src/main/assets/www/; cp web/$f docs/; done
+cp web/fonts/* android/app/src/main/assets/www/fonts/; cp web/fonts/* docs/fonts/
+rm -f android/app/src/main/assets/www/sw.js android/app/src/main/assets/www/manifest.webmanifest android/app/src/main/assets/www/reminder.ics
 [ "$1" = "web" ] && exit 0
 cd android && JAVA_HOME=$HOME/.local/opt/jdk17 ./gradlew -q assembleRelease
-cp app/build/outputs/apk/release/app-release.apk ../DriveBook.apk
-echo "APK: $(pwd)/../DriveBook.apk"
+cp app/build/outputs/apk/release/app-release.apk ../Hisaabat.apk
+echo "APK: $(pwd)/../Hisaabat.apk"

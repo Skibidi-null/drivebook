@@ -23,7 +23,8 @@ import java.security.MessageDigest
  */
 object Updater {
     const val URL_JSON = "https://skibidi-null.github.io/drivebook/android/version.json"
-    private const val SIX_HOURS = 6 * 3600_000L
+    private const val ONE_HOUR = 3600_000L
+    @Volatile private var busy = false
     data class Info(val code: Int, val name: String, val url: String, val sha: String, val size: Long, val notes: String)
     @Volatile var info: Info? = null
     @Volatile var file: File? = null
@@ -38,7 +39,7 @@ object Updater {
     /** On open (at most every 6 h) or when asked from Settings. */
     fun check(ctx: Context, manual: Boolean) = Thread {
         val p = prefs(ctx)
-        if (!manual && System.currentTimeMillis() - p.getLong("last", 0) < SIX_HOURS) return@Thread
+        if (!manual && System.currentTimeMillis() - p.getLong("last", 0) < ONE_HOUR) return@Thread
         if (manual) send("checking")
         val i = runCatching {
             val c = URL(url(ctx)).openConnection() as HttpURLConnection
@@ -48,16 +49,23 @@ object Updater {
         p.edit().putLong("last", System.currentTimeMillis()).apply()
         when {
             i == null -> if (manual) send("failed") { put("message", "Could not check for updates. Check your internet connection.") }
-            i.code > versionCode(ctx) -> { info = i; if (manual || p.getInt("later", 0) != i.code) send("available") { put("version", i.name).put("notes", i.notes).put("size", i.size) } }
+            i.code > versionCode(ctx) -> {
+                info = i
+                /* on its own: download quietly in the background, then offer a one-tap install */
+                if (manual) send("available") { put("version", i.name).put("notes", i.notes).put("size", i.size) }
+                else download(ctx, false)
+            }
             else -> if (manual) send("uptodate") { put("version", versionName(ctx)) }
         }
     }.start()
 
-    fun later(ctx: Context) { info?.let { prefs(ctx).edit().putInt("later", it.code).apply() } }
+    fun later(ctx: Context) { info?.let { prefs(ctx).edit().putInt("later", it.code).putLong("laterAt", System.currentTimeMillis()).apply() } }
 
-    fun download(ctx: Context) = Thread {
+    fun download(ctx: Context, interactive: Boolean) = Thread {
         val i = info ?: return@Thread
-        val f = File(File(ctx.cacheDir, "update").apply { mkdirs() }, "DriveBook-${i.code}.apk")
+        if (busy) return@Thread
+        busy = true
+        val f = File(File(ctx.cacheDir, "update").apply { mkdirs() }, "Hisaabat-${i.code}.apk")
         val ok = runCatching {
             f.parentFile?.listFiles()?.filter { it != f }?.forEach { it.delete() }
             if (i.size > 0 && f.length() > i.size) f.delete()
@@ -72,7 +80,7 @@ object Updater {
                     var done = if (append) have else 0L; var last = 0L
                     c.inputStream.use { inp -> FileOutputStream(f, append).use { out -> val buf = ByteArray(64 * 1024)
                         while (true) { val r = inp.read(buf); if (r < 0) break; out.write(buf, 0, r); done += r
-                            if (total > 0 && done - last > 96 * 1024) { last = done; send("downloading") { put("progress", done.toDouble() / total) } } } } }
+                            if (interactive && total > 0 && done - last > 96 * 1024) { last = done; send("downloading") { put("progress", done.toDouble() / total) } } } } }
                 } finally { c.disconnect() }
             }
             if (i.sha.isNotBlank()) {
@@ -80,8 +88,13 @@ object Updater {
                 if (md.digest().joinToString("") { "%02x".format(it) } != i.sha) { f.delete(); error("checksum") }
             }
             true
-        }.getOrElse { e -> send("failed") { put("message", if (e.message == "checksum") "The download was damaged. Please try again." else "Download stopped. Check your internet connection and try again.") }; false }
-        if (ok) { file = f; install(ctx) }
+        }.getOrElse { e -> if (interactive) send("failed") { put("message", if (e.message == "checksum") "The download was damaged. Please try again." else "Download stopped. Check your internet connection and try again.") }; false }
+        busy = false
+        if (ok) {
+            file = f
+            if (interactive) install(ctx)
+            else if (prefs(ctx).getInt("later", 0) != i.code || System.currentTimeMillis() - prefs(ctx).getLong("laterAt", 0) > 20 * ONE_HOUR) send("ready") { put("version", i.name).put("notes", i.notes) }
+        }
     }.start()
 
     fun canInstall(ctx: Context) = Build.VERSION.SDK_INT < 26 || ctx.packageManager.canRequestPackageInstalls()
@@ -89,7 +102,7 @@ object Updater {
     fun onResume(ctx: Context) { if (file != null && info != null && canInstall(ctx) && prefs(ctx).getBoolean("waitPerm", false)) { prefs(ctx).edit().putBoolean("waitPerm", false).apply(); install(ctx) } }
 
     fun install(ctx: Context) {
-        val f = file ?: return
+        val f = file ?: run { download(ctx, true); return }
         if (!canInstall(ctx)) { prefs(ctx).edit().putBoolean("waitPerm", true).apply(); send("permission"); return }
         send("installing")
         val ok = runCatching {

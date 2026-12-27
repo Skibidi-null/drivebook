@@ -59,10 +59,12 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        /* debug builds only: lets the WebView be inspected while testing */
+        if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) WebView.setWebContentsDebuggingEnabled(true)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        val root = FrameLayout(this).apply { setBackgroundColor(0xFF0D1015.toInt()) }
+        val root = FrameLayout(this).apply { setBackgroundColor(0xFF03050A.toInt()) }
         web = WebView(this).apply {
-            setBackgroundColor(0xFF0D1015.toInt())
+            setBackgroundColor(0xFF03050A.toInt())
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             overScrollMode = WebView.OVER_SCROLL_NEVER
             isVerticalScrollBarEnabled = false
@@ -130,5 +132,5 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); web.saveState(outState) }
-    override fun onResume() { super.onResume(); Updater.onResume(this) }
+    override fun onResume() { super.onResume(); Updater.onResume(this); if (loaded) Updater.check(this, false) }
 }

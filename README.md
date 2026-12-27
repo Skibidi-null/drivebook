@@ -1,4 +1,4 @@
-# DriveBook
+# Hisaabat (formerly DriveBook)
 
 A simple Android app for ride-hailing drivers (Uber, Bolt, FreeNow) to track earnings and costs and see what they really take home.
 

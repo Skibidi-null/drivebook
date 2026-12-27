@@ -1,21 +1,12 @@
 #!/bin/sh
-# Builds, copies the APK to docs/android with version.json, commits and pushes (GitHub Pages serves docs/).
+# Publishes a new version: commit and push. GitHub (.github/workflows/build-apk.yml) builds the APK,
+# signs it with the key in the repository secrets and updates docs/android/version.json.
+# Do NOT publish an APK built on this computer: android/keystore/drivebook-release.jks is an older
+# key (used up to 1.2.1) and phones with 1.3.0 or newer would refuse it.
+# Before running: bump versionCode/versionName in android/app/build.gradle.kts and write notes/release-notes.txt.
 set -e
 cd "$(dirname "$0")/.."
-sh tools/build.sh
+sh tools/build.sh web
 V=$(grep versionName android/app/build.gradle.kts | sed 's/.*"\(.*\)".*/\1/')
-C=$(grep versionCode android/app/build.gradle.kts | sed 's/[^0-9]//g')
-mkdir -p docs/android && rm -f docs/android/*.apk
-cp DriveBook.apk docs/android/DriveBook-$V.apk
-SHA=$(sha256sum DriveBook.apk | cut -d' ' -f1); SIZE=$(stat -c %s DriveBook.apk)
-NOTES=${NOTES:-"Improvements and fixes."}
-printf '{"versionCode":%s,"versionName":"%s","url":"https://skibidi-null.github.io/drivebook/android/DriveBook-%s.apk","sha256":"%s","size":%s,"notes":"%s"}\n' "$C" "$V" "$V" "$SHA" "$SIZE" "$NOTES" > docs/android/version.json
-cat > docs/android/index.html <<HTML
-<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DriveBook for Android</title>
-<body style="font-family:sans-serif;background:#0D1015;color:#EAEEF4;padding:24px;max-width:520px;margin:auto">
-<h1>DriveBook</h1><p>Version $V</p><p><a style="display:inline-block;background:#2FD47E;color:#06120B;padding:14px 22px;border-radius:14px;font-weight:bold;text-decoration:none" href="DriveBook-$V.apk">Download APK</a></p>
-<p style="color:#8D97A8">If Android asks, allow installing from this source. Your data stays on your phone.</p></body>
-HTML
-touch docs/.nojekyll
-git add -A && git commit -q -m "DriveBook $V" ${TRAILER:+-m "$TRAILER"} && git push -q
-echo "published $V"
+git add -A && git commit -q -m "Hisaabat $V" ${TRAILER:+-m "$TRAILER"} && git push -q
+echo "pushed $V; GitHub builds and publishes it in about 2 minutes"

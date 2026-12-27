@@ -1,0 +1,1 @@
+New name Hisaabat and a new look. Tap a day in Week to add it, with a Save button (fixes amounts disappearing). New Overview with your weekly and monthly history. Nightly reminder at 12 am, sounds, updates download by themselves. The 12 hour timer is removed. All your data stays.

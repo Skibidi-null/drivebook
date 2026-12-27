@@ -1,4 +1,4 @@
-# Builds the DriveBook APK on GitHub and publishes it to the download page
+# Builds the Hisaabat (formerly DriveBook) APK on GitHub and publishes it to the download page
 # (https://skibidi-null.github.io/drivebook/android/). Installed apps see the new
 # version.json and offer the update.
 #
@@ -43,9 +43,12 @@ jobs:
 
       - name: Copy the web app into the Android app and the web page
         run: |
-          rm -rf android/app/src/main/assets/www && mkdir -p android/app/src/main/assets/www docs
-          cp web/index.html web/style.css web/app.js web/icon.svg android/app/src/main/assets/www/
-          cp web/index.html web/style.css web/app.js web/icon.svg docs/
+          FILES="index.html style.css app.js icon.svg icon-180.png icon-192.png icon-512.png manifest.webmanifest sw.js reminder.ics"
+          rm -rf android/app/src/main/assets/www && mkdir -p android/app/src/main/assets/www/fonts docs/fonts
+          for f in $FILES; do cp web/$f android/app/src/main/assets/www/; cp web/$f docs/; done
+          cp web/fonts/* android/app/src/main/assets/www/fonts/; cp web/fonts/* docs/fonts/
+          # the iPhone web app needs these; the Android app does not
+          rm -f android/app/src/main/assets/www/sw.js android/app/src/main/assets/www/manifest.webmanifest android/app/src/main/assets/www/reminder.ics
 
       - name: Signing key
         env:
@@ -72,24 +75,24 @@ jobs:
           V=$(grep versionName android/app/build.gradle.kts | sed 's/.*"\(.*\)".*/\1/')
           C=$(grep versionCode android/app/build.gradle.kts | sed 's/[^0-9]//g')
           mkdir -p docs/android && rm -f docs/android/*.apk
-          cp "$APK" "docs/android/DriveBook-$V.apk"
+          cp "$APK" "docs/android/Hisaabat-$V.apk"
           SHA=$(sha256sum "$APK" | cut -d' ' -f1); SIZE=$(stat -c %s "$APK")
-          NOTES="Costs now belong to the week: on the Week page tap Add fuel or Add expense whenever you pay, and it comes off the week's total. Days only need the Uber total and cash."
-          printf '{"versionCode":%s,"versionName":"%s","url":"https://skibidi-null.github.io/drivebook/android/DriveBook-%s.apk","sha256":"%s","size":%s,"notes":"%s"}\n' "$C" "$V" "$V" "$SHA" "$SIZE" "$NOTES" > docs/android/version.json
+          NOTES=$(cat notes/release-notes.txt 2>/dev/null || echo "Improvements and fixes.")
+          printf '{"versionCode":%s,"versionName":"%s","url":"https://skibidi-null.github.io/drivebook/android/Hisaabat-%s.apk","sha256":"%s","size":%s,"notes":"%s"}\n' "$C" "$V" "$V" "$SHA" "$SIZE" "$NOTES" > docs/android/version.json
           cat > docs/android/index.html <<HTML
-          <!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DriveBook for Android</title>
-          <body style="font-family:sans-serif;background:#0D1015;color:#EAEEF4;padding:24px;max-width:520px;margin:auto">
-          <h1>DriveBook</h1><p>Version $V</p><p><a style="display:inline-block;background:#2FD47E;color:#06120B;padding:14px 22px;border-radius:14px;font-weight:bold;text-decoration:none" href="DriveBook-$V.apk">Download APK</a></p>
+          <!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hisaabat for Android</title>
+          <body style="font-family:sans-serif;background:#03050A;color:#E9F4FF;padding:24px;max-width:520px;margin:auto">
+          <h1>Hisaabat</h1><p>Version $V</p><p><a style="display:inline-block;background:#36E7FF;color:#021014;padding:14px 22px;border-radius:14px;font-weight:bold;text-decoration:none" href="Hisaabat-$V.apk">Download APK</a></p>
           <p style="color:#8D97A8">If Android asks, allow installing from this source. Your data stays on your phone.</p></body>
           HTML
           touch docs/.nojekyll
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add docs
-          git commit -m "DriveBook $V (built on GitHub)" || { echo "Nothing to publish"; exit 0; }
+          git commit -m "Hisaabat $V (built on GitHub)" || { echo "Nothing to publish"; exit 0; }
           git push
 
       - uses: actions/upload-artifact@v4
         with:
-          name: DriveBook-apk
+          name: Hisaabat-apk
           path: android/app/build/outputs/apk/release/app-release.apk

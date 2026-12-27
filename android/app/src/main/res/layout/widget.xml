@@ -5,7 +5,7 @@
     <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">
         <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
             <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Today earned" android:textColor="#8D97A8" android:textSize="12sp"/>
-            <TextView android:id="@+id/w_today" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="-" android:textColor="#2FD47E" android:textSize="24sp" android:textStyle="bold" android:maxLines="1"/>
+            <TextView android:id="@+id/w_today" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="-" android:textColor="#3DFFA8" android:textSize="24sp" android:textStyle="bold" android:maxLines="1"/>
         </LinearLayout>
         <TextView android:id="@+id/w_fuel" android:layout_width="wrap_content" android:layout_height="40dp" android:background="@drawable/w_btn2" android:gravity="center" android:paddingLeft="12dp" android:paddingRight="12dp" android:text="Fuel" android:textColor="#EAEEF4" android:textSize="14sp" android:layout_marginRight="6dp"/>
         <TextView android:id="@+id/w_add" android:layout_width="wrap_content" android:layout_height="40dp" android:background="@drawable/w_btn" android:gravity="center" android:paddingLeft="12dp" android:paddingRight="12dp" android:text="+ Earnings" android:textColor="#06120B" android:textSize="14sp" android:textStyle="bold"/>
@@ -21,7 +21,7 @@
         </LinearLayout>
         <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
             <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Month estimate" android:textColor="#8D97A8" android:textSize="11sp"/>
-            <TextView android:id="@+id/w_est" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="-" android:textColor="#2FD47E" android:textSize="15sp" android:textStyle="bold" android:maxLines="1"/>
+            <TextView android:id="@+id/w_est" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="-" android:textColor="#3DFFA8" android:textSize="15sp" android:textStyle="bold" android:maxLines="1"/>
         </LinearLayout>
     </LinearLayout>
 </LinearLayout>
